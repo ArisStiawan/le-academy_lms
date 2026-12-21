@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Contracts\LlmClientInterface;
+use App\Services\Ai\OpenAiCompatibleClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -12,7 +14,7 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        $this->app->bind(LlmClientInterface::class, OpenAiCompatibleClient::class);
     }
 
     public function boot(): void

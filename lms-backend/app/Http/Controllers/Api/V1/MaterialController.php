@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\IndexMaterialForRagJob;
 use App\Models\ClassEnrollment;
 use App\Models\Classroom;
 use App\Models\LearningProgress;
@@ -99,6 +100,8 @@ class MaterialController extends Controller
             'classroom_id' => $classroom->id,
         ]);
 
+        IndexMaterialForRagJob::dispatch($material->id);
+
         return response()->json([
             'message' => 'Materi berhasil dibuat.',
             'data' => $material->load('attachments', 'creator:id,name'),
@@ -167,6 +170,8 @@ class MaterialController extends Controller
         }
 
         AuditLogger::log($user, 'material.updated', 'material', $material->id);
+
+        IndexMaterialForRagJob::dispatch($material->id);
 
         return response()->json([
             'message' => 'Materi berhasil diperbarui.',

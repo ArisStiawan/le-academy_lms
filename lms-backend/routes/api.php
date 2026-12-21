@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\ActivityLogController;
+use App\Http\Controllers\Api\V1\AiController;
 use App\Http\Controllers\Api\V1\AssignmentController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CertificateController;
@@ -39,7 +40,7 @@ Route::prefix('v1')->group(function () {
         Route::patch('/profile', [ProfileController::class, 'update']);
         Route::patch('/profile/password', [ProfileController::class, 'updatePassword']);
 
-        // Admin user management, levels & audit logs
+        // Admin user management, levels, AI config & audit logs
         Route::get('/users', [UserController::class, 'index']);
         Route::post('/users', [UserController::class, 'store']);
         Route::get('/users/{user}', [UserController::class, 'show']);
@@ -51,6 +52,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/admin/levels', [LevelController::class, 'store']);
         Route::patch('/admin/levels/{level}', [LevelController::class, 'update']);
         Route::delete('/admin/levels/{level}', [LevelController::class, 'destroy']);
+
+        Route::get('/admin/ai/settings', [AiController::class, 'getSettings']);
+        Route::patch('/admin/ai/settings', [AiController::class, 'updateSettings']);
+        Route::get('/admin/ai/usage', [AiController::class, 'usageStats']);
 
         // Classrooms
         Route::get('/classrooms', [ClassroomController::class, 'index']);
@@ -64,6 +69,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/classrooms/{classroom}/students', [ClassroomController::class, 'students']);
         Route::post('/classrooms/{classroom}/invitations', [ClassroomController::class, 'invite']);
         Route::post('/invitations/{token}/accept', [ClassroomController::class, 'acceptInvitation']);
+        Route::get('/classrooms/{classroom}/ai-insights', [AiController::class, 'classroomInsights']);
 
         // Materials & Private Files
         Route::get('/classrooms/{classroom}/materials', [MaterialController::class, 'index']);
@@ -82,6 +88,7 @@ Route::prefix('v1')->group(function () {
         Route::delete('/assignments/{assignment}', [AssignmentController::class, 'destroy']);
         Route::post('/assignments/{assignment}/submissions', [AssignmentController::class, 'submit']);
         Route::get('/assignments/{assignment}/submissions', [AssignmentController::class, 'submissions']);
+        Route::post('/submissions/{submission}/ai-grade-draft', [AiController::class, 'draftGradeSubmission']);
         Route::patch('/submissions/{submission}/grade', [AssignmentController::class, 'grade']);
         Route::get('/files/submissions/{file}/download', [AssignmentController::class, 'downloadSubmissionFile']);
 
@@ -96,6 +103,7 @@ Route::prefix('v1')->group(function () {
         Route::put('/exam-attempts/{attempt}/answers', [ExamController::class, 'autosaveAnswers']);
         Route::post('/exam-attempts/{attempt}/submit', [ExamController::class, 'submitAttempt']);
         Route::get('/exam-attempts/{attempt}/result', [ExamController::class, 'result']);
+        Route::post('/exam-answers/{answer}/ai-grade-draft', [AiController::class, 'draftGradeExamAnswer']);
         Route::patch('/exam-answers/{answer}/grade', [ExamController::class, 'gradeAnswer']);
 
         // Discussions
@@ -112,6 +120,17 @@ Route::prefix('v1')->group(function () {
         Route::post('/classrooms/{classroom}/schedules', [ScheduleController::class, 'store']);
         Route::patch('/schedules/{schedule}', [ScheduleController::class, 'update']);
         Route::delete('/schedules/{schedule}', [ScheduleController::class, 'destroy']);
+
+        // AI Assistant
+        Route::prefix('ai')->middleware('throttle:ai')->group(function () {
+            Route::get('/conversations', [AiController::class, 'conversations']);
+            Route::post('/conversations', [AiController::class, 'createConversation']);
+            Route::get('/conversations/{conversation}', [AiController::class, 'showConversation']);
+            Route::post('/conversations/{conversation}/messages', [AiController::class, 'sendMessage']);
+            Route::delete('/conversations/{conversation}', [AiController::class, 'deleteConversation']);
+            Route::get('/recommendations', [AiController::class, 'recommendations']);
+            Route::post('/progress-analysis', [AiController::class, 'progressAnalysis']);
+        });
 
         // Progress & Gamification
         Route::get('/progress/me', [ProgressController::class, 'myProgress']);
