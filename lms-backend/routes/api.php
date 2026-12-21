@@ -1,10 +1,15 @@
 <?php
 
 use App\Http\Controllers\Api\V1\ActivityLogController;
+use App\Http\Controllers\Api\V1\AssignmentController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ClassroomController;
+use App\Http\Controllers\Api\V1\ExamController;
+use App\Http\Controllers\Api\V1\LeaderboardController;
+use App\Http\Controllers\Api\V1\LevelController;
 use App\Http\Controllers\Api\V1\MaterialController;
 use App\Http\Controllers\Api\V1\ProfileController;
+use App\Http\Controllers\Api\V1\ProgressController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -29,13 +34,18 @@ Route::prefix('v1')->group(function () {
         Route::patch('/profile', [ProfileController::class, 'update']);
         Route::patch('/profile/password', [ProfileController::class, 'updatePassword']);
 
-        // Admin user management & audit logs
+        // Admin user management, levels & audit logs
         Route::get('/users', [UserController::class, 'index']);
         Route::post('/users', [UserController::class, 'store']);
         Route::get('/users/{user}', [UserController::class, 'show']);
         Route::patch('/users/{user}', [UserController::class, 'update']);
         Route::delete('/users/{user}', [UserController::class, 'destroy']);
         Route::get('/admin/activity-logs', [ActivityLogController::class, 'index']);
+
+        Route::get('/admin/levels', [LevelController::class, 'index']);
+        Route::post('/admin/levels', [LevelController::class, 'store']);
+        Route::patch('/admin/levels/{level}', [LevelController::class, 'update']);
+        Route::delete('/admin/levels/{level}', [LevelController::class, 'destroy']);
 
         // Classrooms
         Route::get('/classrooms', [ClassroomController::class, 'index']);
@@ -58,5 +68,35 @@ Route::prefix('v1')->group(function () {
         Route::delete('/materials/{material}', [MaterialController::class, 'destroy']);
         Route::post('/materials/{material}/complete', [MaterialController::class, 'complete']);
         Route::get('/files/materials/{attachment}/download', [MaterialController::class, 'downloadAttachment']);
+
+        // Assignments & Grading
+        Route::get('/classrooms/{classroom}/assignments', [AssignmentController::class, 'index']);
+        Route::post('/classrooms/{classroom}/assignments', [AssignmentController::class, 'store']);
+        Route::get('/assignments/{assignment}', [AssignmentController::class, 'show']);
+        Route::patch('/assignments/{assignment}', [AssignmentController::class, 'update']);
+        Route::delete('/assignments/{assignment}', [AssignmentController::class, 'destroy']);
+        Route::post('/assignments/{assignment}/submissions', [AssignmentController::class, 'submit']);
+        Route::get('/assignments/{assignment}/submissions', [AssignmentController::class, 'submissions']);
+        Route::patch('/submissions/{submission}/grade', [AssignmentController::class, 'grade']);
+        Route::get('/files/submissions/{file}/download', [AssignmentController::class, 'downloadSubmissionFile']);
+
+        // Examinations
+        Route::get('/classrooms/{classroom}/exams', [ExamController::class, 'index']);
+        Route::post('/classrooms/{classroom}/exams', [ExamController::class, 'store']);
+        Route::get('/exams/{exam}', [ExamController::class, 'show']);
+        Route::patch('/exams/{exam}', [ExamController::class, 'update']);
+        Route::delete('/exams/{exam}', [ExamController::class, 'destroy']);
+        Route::post('/exams/{exam}/attempts', [ExamController::class, 'startAttempt']);
+        Route::get('/exams/{exam}/attempts', [ExamController::class, 'attempts']);
+        Route::put('/exam-attempts/{attempt}/answers', [ExamController::class, 'autosaveAnswers']);
+        Route::post('/exam-attempts/{attempt}/submit', [ExamController::class, 'submitAttempt']);
+        Route::get('/exam-attempts/{attempt}/result', [ExamController::class, 'result']);
+        Route::patch('/exam-answers/{answer}/grade', [ExamController::class, 'gradeAnswer']);
+
+        // Progress & Gamification
+        Route::get('/progress/me', [ProgressController::class, 'myProgress']);
+        Route::get('/classrooms/{classroom}/progress', [ProgressController::class, 'classroomProgress']);
+        Route::get('/gamification/me', [LeaderboardController::class, 'myGamification']);
+        Route::get('/leaderboard', [LeaderboardController::class, 'index']);
     });
 });
