@@ -4,16 +4,15 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Role;
 
 class AuthController extends Controller
 {
-    /**
-     * Register user baru.
-     */
     public function register(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -22,6 +21,8 @@ class AuthController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
+        Role::firstOrCreate(['name' => 'siswa', 'guard_name' => 'web']);
+
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
@@ -29,21 +30,20 @@ class AuthController extends Controller
             'is_active' => true,
         ]);
 
-        // Role default untuk user yang baru registrasi
-        $user->assignRole('siswa');
+        $user->syncRoles(['siswa']);
+        $user->profile()->create([]);
+
+        AuditLogger::log($user, 'auth.register', 'user', $user->id);
 
         return response()->json([
-            'message' => 'Registrasi berhasil',
+            'message' => 'Registrasi berhasil.',
             'data' => [
-                'user' => $user,
+                'user' => $user->load('profile'),
                 'roles' => $user->getRoleNames(),
             ],
         ], 201);
     }
 
-    /**
-     * Login user.
-     */
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -65,32 +65,27 @@ class AuthController extends Controller
             ], 403);
         }
 
-        // Hapus token lama jika ingin hanya satu sesi aktif
-        $user->tokens()->delete();
-
-        // Buat token Sanctum
         $token = $user->createToken('auth-token')->plainTextToken;
 
+        AuditLogger::log($user, 'auth.login', 'user', $user->id);
+
         return response()->json([
-            'message' => 'Login berhasil',
+            'message' => 'Login berhasil.',
             'data' => [
                 'token' => $token,
                 'token_type' => 'Bearer',
-                'user' => $user,
+                'user' => $user->load('profile'),
                 'roles' => $user->getRoleNames(),
             ],
         ]);
     }
 
-    /**
-     * Ambil data user yang sedang login.
-     */
     public function me(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $user = $request->user()->load('profile');
 
         return response()->json([
-            'message' => 'Data user berhasil diambil',
+            'message' => 'Data user berhasil diambil.',
             'data' => [
                 'user' => $user,
                 'roles' => $user->getRoleNames(),
@@ -98,16 +93,15 @@ class AuthController extends Controller
         ]);
     }
 
-    /**
-     * Logout.
-     */
     public function logout(Request $request): JsonResponse
     {
-        // Hapus token yang sedang digunakan
-        $request->user()->currentAccessToken()->delete();
+        $user = $request->user();
+        $user->currentAccessToken()?->delete();
+
+        AuditLogger::log($user, 'auth.logout', 'user', $user->id);
 
         return response()->json([
-            'message' => 'Logout berhasil',
+            'message' => 'Logout berhasil.',
         ]);
     }
 }

@@ -2,11 +2,10 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
@@ -16,34 +15,18 @@ class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, HasRoles, Notifiable;
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var array<int, string>
-     */
     protected $fillable = [
         'name',
         'email',
         'password',
-        'institution_id',
         'is_active',
     ];
 
-    /**
-     * The attributes that should be hidden for serialization.
-     *
-     * @var array<int, string>
-     */
     protected $hidden = [
         'password',
         'remember_token',
     ];
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [
@@ -53,52 +36,64 @@ class User extends Authenticatable
         ];
     }
 
-    public function institution(): BelongsTo
+    public function profile(): HasOne
     {
-        return $this->belongsTo(Institution::class);
+        return $this->hasOne(Profile::class);
     }
 
-    /**
-     * Admin platform = role admin tanpa terikat lembaga.
-     * Punya akses lintas-tenant (semua lembaga).
-     */
-    public function isPlatformAdmin(): bool
+    public function createdClassrooms(): HasMany
     {
-        return $this->hasRole('admin') && is_null($this->institution_id);
+        return $this->hasMany(Classroom::class, 'created_by');
     }
 
-    /**
-     * Apakah user boleh mengakses data milik lembaga tertentu?
-     * Platform admin selalu boleh; selain itu institution_id harus sama
-     * (termasuk kasus keduanya null = konten global).
-     */
-    public function canAccessInstitution(?int $institutionId): bool
+    public function teachingClassrooms(): BelongsToMany
     {
-        return $this->isPlatformAdmin()
-            || $this->institution_id === $institutionId;
-    }
-
-    public function orders(): HasMany
-    {
-        return $this->hasMany(Order::class);
+        return $this->belongsToMany(Classroom::class, 'class_teachers', 'teacher_id', 'classroom_id')
+            ->withPivot('assigned_at');
     }
 
     public function enrollments(): HasMany
     {
-        return $this->hasMany(Enrollment::class);
+        return $this->hasMany(ClassEnrollment::class, 'student_id');
+    }
+
+    public function submissions(): HasMany
+    {
+        return $this->hasMany(Submission::class, 'student_id');
+    }
+
+    public function examAttempts(): HasMany
+    {
+        return $this->hasMany(ExamAttempt::class, 'student_id');
+    }
+
+    public function aiConversations(): HasMany
+    {
+        return $this->hasMany(AiConversation::class);
+    }
+
+    public function userLevel(): HasOne
+    {
+        return $this->hasOne(UserLevel::class);
+    }
+
+    public function xpLogs(): HasMany
+    {
+        return $this->hasMany(XpLog::class);
     }
 
     public function certificates(): HasMany
     {
-        return $this->hasMany(Certificate::class);
+        return $this->hasMany(Certificate::class, 'student_id');
     }
 
-    /**
-     * Jadwal (webinar/bimbingan) yang diikuti user via schedule_registrations.
-     */
-    public function schedules(): BelongsToMany
+    public function notifications(): HasMany
     {
-        return $this->belongsToMany(Schedule::class, 'schedule_registrations')
-            ->withTimestamps();
+        return $this->hasMany(Notification::class);
+    }
+
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class);
     }
 }

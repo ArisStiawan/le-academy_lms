@@ -7,13 +7,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class UserLevel extends Model
 {
-    protected $table = 'users_level';
+    const CREATED_AT = null;
 
-    protected $fillable = [
-        'user_id',
-        'level_id',
-        'total_xp',
-    ];
+    protected $fillable = ['user_id', 'level_id', 'total_xp'];
+
+    protected function casts(): array
+    {
+        return [
+            'total_xp' => 'integer',
+        ];
+    }
 
     public function user(): BelongsTo
     {
