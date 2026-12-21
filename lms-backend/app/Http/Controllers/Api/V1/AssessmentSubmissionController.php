@@ -176,6 +176,41 @@ class AssessmentSubmissionController extends Controller
         ], $statusCode);
     }
 
+    /**
+     * Daftar assessment untuk dasbor penilaian mentor/admin/lembaga.
+     * Menyertakan hitungan submission agar mentor tahu mana yang menunggu dinilai.
+     */
+    public function assessments(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        abort_unless(
+            $user->hasAnyRole(['mentor', 'admin', 'lembaga']),
+            403,
+            'Kamu tidak memiliki izin untuk melihat daftar penilaian.'
+        );
+
+        $query = Assessment::query()
+            ->with('module:id,title,institution_id,curriculum_id')
+            ->withCount([
+                'submissions',
+                'submissions as pending_count' => fn ($q) => $q->whereNull('score'),
+                'submissions as graded_count' => fn ($q) => $q->whereNotNull('score'),
+            ])
+            ->orderByDesc('due_at')
+            ->orderByDesc('id');
+
+        // Mentor/lembaga hanya melihat assessment dari institusinya sendiri.
+        if (! $user->isPlatformAdmin()) {
+            $query->whereHas('module', fn ($q) => $q->where('institution_id', $user->institution_id));
+        }
+
+        return response()->json([
+            'message' => 'Daftar penilaian berhasil diambil.',
+            'data' => $query->get(),
+        ]);
+    }
+
     public function index(
         Request $request,
         Assessment $assessment

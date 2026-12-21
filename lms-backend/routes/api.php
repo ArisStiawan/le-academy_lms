@@ -62,6 +62,8 @@ Route::prefix('v1')->middleware('auth:sanctum')->group(function () {
     });
 
     // ── Assessment & Submission ──────────────────
+    Route::get('/assessments',
+        [AssessmentSubmissionController::class, 'assessments']);
     Route::post('/assessments/{assessment}/submit',
         [AssessmentSubmissionController::class, 'submit']);
     Route::get('/assessments/{assessment}/submissions',

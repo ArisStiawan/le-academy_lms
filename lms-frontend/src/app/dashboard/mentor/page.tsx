@@ -17,11 +17,13 @@ export default function MentorDashboard() {
   const schedules = useApi<unknown>('/schedules');
   const students = useApi<unknown>('/users?role=siswa');
   const board = useApi<unknown>('/gamification/leaderboard?limit=1');
+  const penilaian = useApi<unknown>('/assessments');
 
   const curric = listOf<{ id: number; title: string; status: string }>(curricula.data);
   const sch = listOf<{ id: number; title: string; type: string; start_at: string }>(schedules.data);
   const studentRows = listOf<unknown>(students.data);
   const progress = objOf<{ my_progress: MyProgress | null }>(board.data)?.my_progress ?? null;
+  const pending = listOf<{ pending_count: number }>(penilaian.data).reduce((s, r) => s + (r.pending_count ?? 0), 0);
 
   return (
     <>
@@ -30,19 +32,25 @@ export default function MentorDashboard() {
         description="Kelola kurikulum, jadwal bimbingan, dan forum diskusi."
       />
 
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard label="Kurikulum" value={curric.length} />
         <StatCard label="Jadwal Aktif" value={sch.length} tone="info" />
         <StatCard label="Siswa Terdaftar" value={studentRows.length} tone="success" />
         <StatCard
+          label="Menunggu Dinilai"
+          value={pending}
+          tone="warning"
+          hint={pending > 0 ? 'Buka Penilaian' : 'Semua beres'}
+        />
+        <StatCard
           label="Level Anda"
           value={progress?.level ?? '—'}
-          tone="warning"
+          tone="brand"
           hint={progress ? `${progress.total_xp} XP · Peringkat #${progress.rank}` : 'Belum ada XP'}
         />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <Card>
           <CardHeader
             title="Kurikulum Saya"
@@ -61,6 +69,22 @@ export default function MentorDashboard() {
                 </li>
               ))}
             </ul>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Penilaian Menunggu"
+            action={<Link href="/dashboard/mentor/penilaian" className="text-sm text-brand hover:underline">Nilai →</Link>}
+          />
+          {penilaian.loading ? (
+            <Spinner className="h-6 w-6 text-brand" />
+          ) : pending === 0 ? (
+            <EmptyState title="Tidak ada yang menunggu" description="Semua pengumpulan sudah dinilai." />
+          ) : (
+            <p className="rounded-[14px] bg-sun-soft px-4 py-3 text-sm font-extrabold text-[#8a6200]">
+              {pending} jawaban siswa menunggu dinilai. Buka menu Penilaian untuk memberi nilai dan umpan balik.
+            </p>
           )}
         </Card>
 

@@ -27,6 +27,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const role: Role = primaryRole(roles);
   const navItems = NAV_ITEMS[role] ?? [];
 
+  // Menu aktif = href paling spesifik yang cocok (agar "Ringkasan" tidak ikut aktif di submenu).
+  const activeHref =
+    navItems
+      .map((i) => i.href)
+      .filter((h) => pathname === h || (h !== '/dashboard' && pathname.startsWith(`${h}/`)))
+      .sort((a, b) => b.length - a.length)[0] ?? null;
+
   useEffect(() => {
     if (!loading && !user) {
       router.replace('/login');
@@ -61,7 +68,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen">
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-border bg-card transition-transform lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col border-r border-border bg-card transition-transform lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -77,8 +84,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <nav className="flex-1 space-y-1.5 overflow-y-auto p-3">
           {navItems.map((item) => {
-            const active =
-              pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href));
+            const active = item.href === activeHref;
             const Ico = NAV_ICON[item.icon];
             return (
               <Link
@@ -120,7 +126,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
         <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-border bg-card/85 px-4 backdrop-blur lg:px-8">
           <button
             className="grid h-10 w-10 place-items-center rounded-[14px] text-foreground transition hover:bg-brand-soft lg:hidden"

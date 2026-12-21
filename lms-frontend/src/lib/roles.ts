@@ -31,6 +31,7 @@ export const NAV_ITEMS: Record<Role, { href: string; label: string; icon: string
   mentor: [
     { href: '/dashboard/mentor', label: 'Ringkasan', icon: 'home' },
     { href: '/dashboard/mentor/curricula', label: 'Kurikulum Saya', icon: 'book' },
+    { href: '/dashboard/mentor/penilaian', label: 'Penilaian', icon: 'clipboard' },
     { href: '/dashboard/mentor/schedules', label: 'Jadwal Bimbingan', icon: 'calendar' },
     { href: '/dashboard/mentor/forum', label: 'Forum Diskusi', icon: 'chat' },
     { href: '/dashboard/mentor/certificates', label: 'Sertifikat', icon: 'award' },

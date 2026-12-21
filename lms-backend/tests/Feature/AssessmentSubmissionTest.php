@@ -288,4 +288,47 @@ class AssessmentSubmissionTest extends TestCase
 
         $this->assertDatabaseMissing('xp_logs', ['user_id' => $siswa->id]);
     }
+
+    // ─── Daftar assessment untuk penilaian ─────────────────────────────────────
+
+    public function test_mentor_melihat_daftar_assessment_dengan_hitungan_submission(): void
+    {
+        $mentor = $this->makeMentor();
+        $siswaA = $this->makeSiswa();
+        $siswaB = $this->makeSiswa();
+        $assessment = $this->makeAssessment(['title' => 'Tugas Dinilai']);
+
+        Submission::create([
+            'assessment_id' => $assessment->id,
+            'user_id' => $siswaA->id,
+            'answer_text' => 'Belum dinilai',
+            'submitted_at' => now(),
+        ]);
+
+        Submission::create([
+            'assessment_id' => $assessment->id,
+            'user_id' => $siswaB->id,
+            'answer_text' => 'Sudah dinilai',
+            'score' => 88,
+            'submitted_at' => now(),
+        ]);
+
+        $res = $this->actingAs($mentor)->getJson('/api/v1/assessments');
+
+        $res->assertOk()
+            ->assertJsonPath('data.0.title', 'Tugas Dinilai')
+            ->assertJsonPath('data.0.submissions_count', 2)
+            ->assertJsonPath('data.0.pending_count', 1)
+            ->assertJsonPath('data.0.graded_count', 1);
+    }
+
+    public function test_siswa_tidak_bisa_melihat_daftar_assessment_penilaian(): void
+    {
+        $siswa = $this->makeSiswa();
+        $this->makeAssessment();
+
+        $this->actingAs($siswa)
+            ->getJson('/api/v1/assessments')
+            ->assertStatus(403);
+    }
 }

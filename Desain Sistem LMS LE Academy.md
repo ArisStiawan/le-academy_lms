@@ -1,8 +1,10 @@
-# Desain Sistem LMS Multi Segmen — LE Academy
+# Desain Sistem LMS Multi-Segmen — LE Academy
 
-Turunan dari PRD: Arsitektur Sistem, ERD PostgreSQL, dan UML (Use Case, Activity, Sequence).
+Dokumen ini merupakan turunan teknis dari *Product Requirement Document* (PRD), mencakup spesifikasi Arsitektur Sistem, *Entity Relationship Diagram* (ERD) PostgreSQL, serta pemodelan UML (*Use Case*, *Activity*, dan *Sequence Diagram*).
 
 ## 1. Arsitektur Sistem
+
+Sistem mengadopsi pendekatan arsitektur modular dengan *decoupled front-end* dan RESTful API, dengan alur interaksi antarkomponen sebagai berikut:
 
 ```mermaid
 flowchart TB
@@ -23,10 +25,10 @@ flowchart TB
     NTF[Notifikasi]
   end
   DB[(PostgreSQL)]
-  FS[(File Storage: video, materi)]
+  FS[(File Storage: Video & Materi)]
   subgraph EXT["Integrasi Eksternal"]
     ZOOM[Zoom API]
-    MID[Midtrans API - prototype]
+    MID[Midtrans API - Prototype]
     SMTP[SMTP Email]
   end
   Client --> CF --> FE -->|HTTPS / JSON| BE
@@ -41,9 +43,12 @@ flowchart TB
   CORE --- RPT
 ```
 
-Catatan: Midtrans pada ruang lingkup PRD hanya sampai prototype antarmuka; API disiapkan sebagai titik integrasi masa depan.
+> **Catatan Integrasi:**
+> Dalam ruang lingkup PRD saat ini, integrasi Midtrans dibatasi pada tahap prototipe antarmuka (*UI prototype*). Titik integrasi API dan skema pendukung telah disiapkan untuk implementasi penuh (*production-ready*) pada fase mendatang.
 
 ## 2. ERD (PostgreSQL)
+
+Skema relasional basis data PostgreSQL berikut mencakup manajemen pengguna berbasis RBAC, pengelolaan kurikulum modular, transaksi pembelian paket belajar, gamifikasi, hingga penerbitan sertifikat:
 
 ```mermaid
 erDiagram
@@ -218,89 +223,102 @@ erDiagram
     timestamp created_at }
 ```
 
-Leaderboard dibuat sebagai VIEW/materialized view dari `users_level.total_xp` (tidak perlu tabel terpisah). Indeks disarankan pada `users.email` (unique), `enrollments(user_id, package_id)`, `xp_logs(user_id, created_at)`.
+**Catatan Implementasi Basis Data:**
+- **Leaderboard:** Dihasilkan melalui `VIEW` atau `MATERIALIZED VIEW` dari agregasi data `users_level.total_xp` (tidak memerlukan tabel terpisah).
+- **Rekomendasi Indeks:**
+  - `users(email)`: Indeks unik (*unique index*) untuk percepatan otentikasi.
+  - `enrollments(user_id, package_id)`: Indeks komposit untuk mempercepat verifikasi kepemilikan kursus.
+  - `xp_logs(user_id, created_at)`: Indeks komposit untuk mempermudah kalkulasi riwayat poin dan laporan keaktifan.
 
-## 3. UML
+## 3. Pemodelan UML
 
 ### 3.1 Use Case Diagram
 
+Diagram *use case* berikut memetakan batasan fungsionalitas dan interaksi antraktor dalam ekosistem LMS:
+
 ```mermaid
 flowchart LR
-  AD([Administrator]) --- A1(Kelola pengguna, role, permission)
-  AD --- A2(Kelola kurikulum, konten, gamifikasi)
-  AD --- A3(Kelola voucher & terbitkan sertifikat)
-  AD --- A4(Monitor aktivitas, analitik, penjualan)
+  AD([Administrator]) --- A1(Kelola pengguna, role, dan permission)
+  AD --- A2(Kelola kurikulum, konten, dan gamifikasi)
+  AD --- A3(Kelola voucher dan terbitkan sertifikat)
+  AD --- A4(Pantau aktivitas, analitik, dan penjualan)
 
-  MT([Mentor]) --- M1(Kelola modul, video, tugas, ujian)
-  MT --- M2(Kelola jadwal bimbingan)
-  MT --- M3(Kelola forum & ulasan)
-  MT --- M4(Lihat laporan perkembangan peserta)
+  MT([Mentor]) --- M1(Kelola modul, video, tugas, dan ujian)
+  MT --- M2(Atur jadwal bimbingan)
+  MT --- M3(Kelola forum diskusi dan ulasan)
+  MT --- M4(Pantau laporan perkembangan peserta)
 
-  SW([Siswa]) --- S1(Akses materi, tugas, ujian, jadwal)
-  SW --- S2(Kerjakan evaluasi & terima feedback)
-  SW --- S3(Lihat poin XP & leaderboard)
+  SW([Siswa]) --- S1(Akses materi, tugas, ujian, dan jadwal)
+  SW --- S2(Kerjakan evaluasi dan terima umpan balik)
+  SW --- S3(Pantau perolehan XP dan peringkat leaderboard)
 
-  KR([Karyawan]) --- K1(Ikuti pelatihan & webinar)
-  KR --- K2(Ajukan sertifikasi)
-  KR --- K3(Lihat riwayat & laporan pelatihan)
+  KR([Karyawan]) --- K1(Ikuti pelatihan mandiri dan webinar)
+  KR --- K2(Ajukan penerbitan sertifikat)
+  KR --- K3(Pantau riwayat dan progres pelatihan)
 
-  LB([Lembaga Bimbingan]) --- L1(Daftarkan & kelola siswa)
-  LB --- L2(Kelola kurikulum & modul sendiri)
-  LB --- L3(Tentukan harga paket & bagikan voucher)
-  LB --- L4(Dasbor pemasukan & progres siswa)
+  LB([Lembaga Bimbingan]) --- L1(Daftarkan dan kelola data siswa)
+  LB --- L2(Kelola kurikulum dan materi internal)
+  LB --- L3(Atur harga paket dan distribusikan voucher)
+  LB --- L4(Pantau dasbor pendapatan dan progres siswa)
 
-  A1 -. include .-> LG(Login + RBAC)
+  A1 -. include .-> LG(Login & RBAC)
   M1 -. include .-> LG
   S1 -. include .-> LG
   K1 -. include .-> LG
   L1 -. include .-> LG
-  S2 -. include .-> PR(Update XP)
+  S2 -. include .-> PR(Pembaruan XP)
   K2 -. include .-> A3
 ```
 
-Semua aktor juga memiliki use case "Kelola profil & keamanan akun".
+> **Catatan Aktor:** Setiap aktor secara bawaan memiliki akses ke use case umum **Kelola Profil & Keamanan Akun** (pembaruan identitas diri dan perubahan kata sandi).
 
-### 3.2 Activity Diagram — Pembelian Paket hingga Sertifikat
+### 3.2 Activity Diagram — Alur Pembelian Paket hingga Penerbitan Sertifikat
+
+Diagram ini menggambarkan alur menyeluruh (*end-to-end*) peserta mulai dari pemilihan paket belajar, validasi voucher, pembayaran, proses belajar, hingga perolehan sertifikat kelulusan:
 
 ```mermaid
 flowchart TD
-  S((Mulai)) --> A[Pengguna pilih paket belajar]
-  A --> B{Punya voucher?}
-  B -- Ya --> C[Input voucher, validasi]
-  C --> D{Valid?}
+  S((Mulai)) --> A[Pengguna memilih paket belajar]
+  A --> B{Memiliki voucher diskon?}
+  B -- Ya --> C[Masukkan kode voucher & sistem memvalidasi]
+  C --> D{Voucher valid?}
   D -- Tidak --> C
-  D -- Ya --> E[Hitung total diskon]
+  D -- Ya --> E[Hitung total potongan harga]
   B -- Tidak --> E
-  E --> F[Buat order & bayar via Midtrans]
+  E --> F[Buat pesanan & bayar via Midtrans]
   F --> G{Pembayaran berhasil?}
-  G -- Tidak --> H[Order dibatalkan / expired] --> X((Selesai))
-  G -- Ya --> I[Enrollment aktif + notifikasi email]
-  I --> J[Belajar: materi, tugas, ujian]
-  J --> K[Nilai & feedback; tambah XP]
-  K --> L{Progres 100%?}
+  G -- Tidak --> H[Pesanan dibatalkan / kedaluwarsa] --> X((Selesai))
+  G -- Ya --> I[Aktivasi enrollment & kirim notifikasi email]
+  I --> J[Proses belajar: akses materi, tugas, dan ujian]
+  J --> K[Pemberian nilai & umpan balik; penambahan XP]
+  K --> L{Progres belajar 100%?}
   L -- Tidak --> J
-  L -- Ya --> M[Ajukan sertifikat]
-  M --> N{Admin setuju?}
-  N -- Tidak --> O[Revisi / ditolak] --> X
-  N -- Ya --> P[Sertifikat terbit] --> X
+  L -- Ya --> M[Ajukan penerbitan sertifikat]
+  M --> N{Disetujui admin?}
+  N -- Tidak --> O[Permintaan revisi / pengajuan ditolak] --> X
+  N -- Ya --> P[Sertifikat resmi diterbitkan] --> X
 ```
 
-### 3.3 Activity Diagram — Pengerjaan Evaluasi & Gamifikasi
+### 3.3 Activity Diagram — Pengerjaan Evaluasi & Mekanisme Gamifikasi
+
+Diagram ini menjelaskan alur evaluasi belajar peserta serta mekanika otomatisasi penambahan poin XP dan peningkatan level:
 
 ```mermaid
 flowchart TD
-  S((Mulai)) --> A[Siswa buka tugas/ujian]
-  A --> B[Kerjakan & submit]
-  B --> C[Mentor / sistem menilai]
-  C --> D[Feedback tersimpan]
-  D --> E[Tambah XP ke xp_logs]
-  E --> F{Total XP lewati batas level?}
-  F -- Ya --> G[Naik level] --> H[Perbarui leaderboard]
+  S((Mulai)) --> A[Siswa membuka tugas atau ujian]
+  A --> B[Mengerjakan dan mengumpulkan jawaban]
+  B --> C[Mentor atau sistem melakukan penilaian]
+  C --> D[Umpan balik dan nilai tersimpan]
+  D --> E[Penambahan poin XP dicatat ke xp_logs]
+  E --> F{Total XP melampaui ambang level?}
+  F -- Ya --> G[Tingkat level naik] --> H[Pembaruan peringkat leaderboard]
   F -- Tidak --> H
   H --> Z((Selesai))
 ```
 
-### 3.4 Sequence Diagram — Login & RBAC
+### 3.4 Sequence Diagram — Otentikasi & Otorisasi (RBAC)
+
+Diagram interaksi otentikasi saat pengguna masuk ke sistem hingga validasi hak akses per rute sumber daya (*endpoint*):
 
 ```mermaid
 sequenceDiagram
@@ -308,19 +326,21 @@ sequenceDiagram
   participant FE as Next.js
   participant API as Laravel API
   participant DB as PostgreSQL
-  U->>FE: Input email & password
+  U->>FE: Masukkan email & kata sandi
   FE->>API: POST /auth/login
-  API->>DB: Cek user + role + permission
-  DB-->>API: Data user
-  API-->>FE: Token + role
-  FE-->>U: Redirect ke dasbor sesuai role
-  U->>FE: Akses halaman
+  API->>DB: Validasi kredensial, role, dan permission
+  DB-->>API: Data pengguna terverifikasi
+  API-->>FE: Kembalikan JWT Token & data role
+  FE-->>U: Arahkan ke dasbor sesuai role
+  U->>FE: Mengakses rute tertentu
   FE->>API: GET /resource (Bearer token)
-  API->>API: Cek permission (RBAC)
-  API-->>FE: 200 data / 403 ditolak
+  API->>API: Validasi otorisasi (RBAC)
+  API-->>FE: 200 OK (Data diberikan) / 403 Forbidden (Akses ditolak)
 ```
 
-### 3.5 Sequence Diagram — Pembayaran Paket
+### 3.5 Sequence Diagram — Transaksi Pembayaran Paket
+
+Diagram alur transaksi pesanan antara pengguna, antarmuka front-end, API backend, payment gateway Midtrans, dan notifikasi email:
 
 ```mermaid
 sequenceDiagram
@@ -330,21 +350,23 @@ sequenceDiagram
   participant DB as PostgreSQL
   participant MID as Midtrans
   participant MAIL as SMTP
-  S->>FE: Checkout paket (+ voucher)
+  S->>FE: Checkout paket (opsional kode voucher)
   FE->>API: POST /orders
-  API->>DB: Validasi voucher, simpan order (pending)
-  API->>MID: Buat transaksi
-  MID-->>API: Snap token
-  API-->>FE: Snap token
-  S->>MID: Bayar
-  MID-->>API: Webhook notifikasi status
-  API->>DB: Update payment, buat enrollment
-  API->>MAIL: Kirim email konfirmasi
-  API-->>FE: Status berhasil
-  FE-->>S: Akses kelas terbuka
+  API->>DB: Validasi voucher & buat pesanan (status: pending)
+  API->>MID: Permintaan pembuatan transaksi
+  MID-->>API: Kembalikan Snap Token
+  API-->>FE: Teruskan Snap Token
+  S->>MID: Selesaikan pembayaran
+  MID-->>API: Kirim notifikasi webhook status pembayaran
+  API->>DB: Perbarui status pembayaran & aktivasi enrollment
+  API->>MAIL: Kirim email konfirmasi pembayaran
+  API-->>FE: Konfirmasi transaksi berhasil
+  FE-->>S: Hak akses kelas aktif
 ```
 
-### 3.6 Sequence Diagram — Pengajuan Sertifikat
+### 3.6 Sequence Diagram — Pengajuan dan Verifikasi Sertifikat
+
+Diagram alur pengajuan sertifikat oleh peserta setelah menyelesaikan kurikulum, dilanjutkan verifikasi administratif hingga penerbitan nomor sertifikat:
 
 ```mermaid
 sequenceDiagram
@@ -353,10 +375,10 @@ sequenceDiagram
   participant DB as PostgreSQL
   actor AD as Administrator
   K->>API: POST /certificates (enrollment_id)
-  API->>DB: Cek progres 100%
-  DB-->>API: Memenuhi syarat
-  API->>DB: Simpan status "diajukan"
-  AD->>API: PATCH /certificates/{id} approve
-  API->>DB: Status "terbit" + nomor sertifikat
+  API->>DB: Verifikasi kelengkapan progres belajar (100%)
+  DB-->>API: Status progres memenuhi syarat
+  API->>DB: Simpan pengajuan sertifikat (status: diajukan)
+  AD->>API: PATCH /certificates/{id} (approve)
+  API->>DB: Perbarui status menjadi "terbit" & buat nomor sertifikat
   API-->>K: Notifikasi sertifikat siap diunduh
 ```
