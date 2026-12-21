@@ -1,93 +1,146 @@
 'use client';
 
 import Link from 'next/link';
-import { Card, CardHeader, PageHeader, StatCard, Badge, Spinner, EmptyState } from '@/components/ui';
+import { useState } from 'react';
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorNote, Input, PageHeader, Spinner, StatCard } from '@/components/ui';
 import { useAuth } from '@/lib/auth-context';
-import { listOf, objOf, useApi, tanggal } from '@/lib/use-api';
+import api from '@/lib/api';
+import { apiError, listOf, objOf, useApi } from '@/lib/use-api';
 
-interface Enrollment {
-  id: number;
-  progress_pct: number;
-  enrolled_at: string;
-  package: { id: number; title: string } | null;
-  certificate: { status: string } | null;
+interface ProgressItem {
+  enrollment_id: number;
+  classroom: { id: number; name: string; class_code: string; class_type: string; passing_score: number };
+  status: string;
+  total_materials: number;
+  completed_materials: number;
+  material_progress_pct: number;
 }
 
-interface LeaderboardData {
-  leaderboard: { rank: number; user: { name: string }; total_xp: number; level: string | null }[];
-  my_progress: { rank: number; total_xp: number; level: string | null; next_level: string | null; xp_to_next_level: number | null } | null;
+interface GamificationData {
+  total_xp: number;
+  level: { id: number; name: string; min_xp: number } | null;
+}
+
+interface LeaderboardRow {
+  rank: number;
+  user: { id: number; name: string };
+  total_xp: number;
+  level: string | null;
+}
+
+interface RecommendationItem {
+  classroom: { id: number; name: string };
+  reason: string;
+  suggested_materials: { id: number; title: string; content_type: string }[];
 }
 
 export default function SiswaDashboard() {
   const { user } = useAuth();
-  const enrollments = useApi<unknown>('/my/enrollments');
-  const leaderboard = useApi<{ data: LeaderboardData }>('/gamification/leaderboard?limit=5');
-  const certificates = useApi<unknown>('/certificates/mine');
+  const progressApi = useApi<unknown>('/progress/me');
+  const gamifApi = useApi<{ data: GamificationData }>('/gamification/me');
+  const lbApi = useApi<unknown>('/leaderboard?limit=5');
+  const certsApi = useApi<unknown>('/certificates/me');
+  const recsApi = useApi<unknown>('/ai/recommendations');
 
-  const myEnrollments = listOf<Enrollment>(enrollments.data);
-  const lb = objOf<LeaderboardData>(leaderboard.data);
-  const myCerts = listOf<{ id: number; status: string; certificate_code: string | null }>(certificates.data);
+  const [classCode, setClassCode] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinErr, setJoinErr] = useState<string | null>(null);
+  const [joinMsg, setJoinMsg] = useState<string | null>(null);
 
-  const totalProgress =
-    myEnrollments.length > 0
-      ? Math.round(myEnrollments.reduce((s, e) => s + e.progress_pct, 0) / myEnrollments.length)
+  const myProgress = listOf<ProgressItem>(progressApi.data);
+  const gamif = objOf<GamificationData>(gamifApi.data);
+  const leaderboard = listOf<LeaderboardRow>(lbApi.data);
+  const myCerts = listOf<{ id: number; status: string; certificate_number: string | null; classroom?: { name: string } }>(certsApi.data);
+  const recs = listOf<RecommendationItem>(recsApi.data);
+
+  const avgProgress =
+    myProgress.length > 0
+      ? Math.round(myProgress.reduce((sum, p) => sum + p.material_progress_pct, 0) / myProgress.length)
       : 0;
+
+  async function joinClass(e: React.FormEvent) {
+    e.preventDefault();
+    if (!classCode.trim()) return;
+    setJoinErr(null);
+    setJoinMsg(null);
+    setJoining(true);
+    try {
+      const res = await api.post<{ message: string }>('/classrooms/join', {
+        class_code: classCode.trim().toUpperCase(),
+      });
+      setClassCode('');
+      setJoinMsg(res.data.message);
+      await Promise.all([progressApi.reload(), recsApi.reload()]);
+    } catch (err) {
+      setJoinErr(apiError(err));
+    } finally {
+      setJoining(false);
+    }
+  }
 
   return (
     <>
       <PageHeader
-        title={`Halo, ${user?.name ?? 'Siswa'} 👋`}
-        description="Ringkasan progres belajar, XP, dan sertifikat Anda."
+        title={`Halo, ${user?.name ?? 'Siswa'}`}
+        description="Pantau progres belajar, tanya AI Assistant, kumpulkan XP, dan raih sertifikat."
+        action={
+          <Link href="/dashboard/siswa/ai-assistant">
+            <Button size="sm">Tanya AI Assistant →</Button>
+          </Link>
+        }
       />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Paket Diikuti" value={myEnrollments.length} />
-        <StatCard label="Rata-rata Progres" value={`${totalProgress}%`} tone="info" />
-        <StatCard label="Total XP" value={lb?.my_progress?.total_xp ?? 0} tone="success" hint={lb?.my_progress?.level ?? undefined} />
-        <StatCard label="Peringkat" value={lb?.my_progress?.rank ? `#${lb.my_progress.rank}` : '-'} tone="warning" />
+        <StatCard label="Kelas Diikuti" value={myProgress.length} tone="brand" />
+        <StatCard label="Rata-rata Progres" value={`${avgProgress}%`} tone="info" />
+        <StatCard label="Total XP" value={gamif?.total_xp ?? 0} tone="success" hint={gamif?.level?.name ?? 'Pemula'} />
+        <StatCard label="Sertifikat Terbit" value={myCerts.filter((c) => c.status === 'issued').length} tone="warning" />
       </div>
 
-      {lb?.my_progress?.next_level && (
-        <Card className="mt-4">
-          <div className="flex items-center justify-between text-sm">
-            <span>
-              Menuju level <strong>{lb.my_progress.next_level}</strong>
-            </span>
-            <span className="text-muted">
-              {lb.my_progress.xp_to_next_level ?? 0} XP lagi
-            </span>
-          </div>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-brand-soft">
-            <div
-              className="h-full rounded-full bg-brand transition-all"
-              style={{ width: `${Math.min(100, 100 - ((lb.my_progress.xp_to_next_level ?? 0) / Math.max(1, lb.my_progress.total_xp + (lb.my_progress.xp_to_next_level ?? 0))) * 100)}%` }}
+      {/* Gabung kelas cepat */}
+      <Card className="mt-6">
+        <CardHeader title="Gabung Kelas Baru" subtitle="Masukkan kode kelas yang dibagikan oleh Guru." />
+        <form onSubmit={joinClass} className="flex flex-wrap items-end gap-3">
+          <div className="min-w-56 flex-1">
+            <Input
+              label="Kode Kelas"
+              value={classCode}
+              onChange={(e) => setClassCode(e.target.value)}
+              placeholder="Contoh: CLS-AB12CD"
             />
           </div>
-        </Card>
-      )}
+          <Button type="submit" loading={joining}>Gabung Kelas</Button>
+        </form>
+        {joinErr && <div className="mt-3"><ErrorNote>{joinErr}</ErrorNote></div>}
+        {joinMsg && <div className="mt-3 rounded-[14px] bg-mint-soft px-4 py-2.5 text-sm font-bold text-mint-dark">{joinMsg}</div>}
+      </Card>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader
-            title="Paket Belajar Saya"
-            action={<Link href="/dashboard/siswa/packages" className="text-sm text-brand hover:underline">Kelola →</Link>}
+            title="Kelas Saya"
+            action={<Link href="/dashboard/siswa/classrooms" className="text-sm font-extrabold text-brand hover:underline">Lihat semua →</Link>}
           />
-          {enrollments.loading ? (
-            <Spinner className="h-6 w-6 text-brand" />
-          ) : myEnrollments.length === 0 ? (
-            <EmptyState title="Belum ada paket" description="Pilih paket belajar untuk memulai." />
+          {progressApi.loading ? (
+            <Spinner />
+          ) : myProgress.length === 0 ? (
+            <EmptyState title="Belum tergabung di kelas" description="Masukkan kode kelas di atas untuk mulai belajar." />
           ) : (
             <ul className="space-y-3">
-              {myEnrollments.slice(0, 4).map((e) => (
-                <li key={e.id} className="rounded-[14px] border border-border p-3">
+              {myProgress.slice(0, 4).map((p) => (
+                <li key={p.enrollment_id} className="rounded-[14px] border border-border p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{e.package?.title ?? 'Paket'}</span>
-                    <Badge tone={e.progress_pct >= 100 ? 'success' : 'info'}>{e.progress_pct}%</Badge>
+                    <Link href={`/dashboard/siswa/classrooms/${p.classroom.id}`} className="font-extrabold hover:text-brand">
+                      {p.classroom.name}
+                    </Link>
+                    <Badge tone={p.material_progress_pct >= 100 ? 'success' : 'info'}>{p.material_progress_pct}%</Badge>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-brand-soft">
-                    <div className="h-full rounded-full bg-brand" style={{ width: `${e.progress_pct}%` }} />
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-brand-soft">
+                    <div className="h-full rounded-full bg-brand" style={{ width: `${p.material_progress_pct}%` }} />
                   </div>
-                  <p className="mt-1 text-xs text-muted">Terdaftar {tanggal(e.enrolled_at)}</p>
+                  <p className="mt-1 text-xs font-semibold text-muted">
+                    {p.completed_materials}/{p.total_materials} materi selesai · Kode {p.classroom.class_code}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -96,22 +149,24 @@ export default function SiswaDashboard() {
 
         <Card>
           <CardHeader
-            title="Leaderboard"
-            action={<Link href="/dashboard/siswa/leaderboard" className="text-sm text-brand hover:underline">Lihat semua →</Link>}
+            title="Leaderboard Global"
+            action={<Link href="/dashboard/siswa/leaderboard" className="text-sm font-extrabold text-brand hover:underline">Selengkapnya →</Link>}
           />
-          {leaderboard.loading ? (
-            <Spinner className="h-6 w-6 text-brand" />
+          {lbApi.loading ? (
+            <Spinner />
+          ) : leaderboard.length === 0 ? (
+            <EmptyState title="Belum ada data XP" />
           ) : (
             <ul className="space-y-2">
-              {(lb?.leaderboard ?? []).map((row) => (
+              {leaderboard.map((row) => (
                 <li key={row.rank} className="flex items-center justify-between rounded-[14px] border border-border px-3 py-2 text-sm">
                   <span className="flex items-center gap-3">
-                    <span className="w-6 font-semibold text-muted">#{row.rank}</span>
-                    <span>{row.user.name}</span>
+                    <span className="w-6 font-extrabold text-muted">#{row.rank}</span>
+                    <span className="font-bold">{row.user.name}</span>
                   </span>
                   <span className="flex items-center gap-2">
                     <Badge tone="brand">{row.level ?? 'Pemula'}</Badge>
-                    <span className="font-semibold">{row.total_xp} XP</span>
+                    <span className="font-extrabold">{row.total_xp} XP</span>
                   </span>
                 </li>
               ))}
@@ -120,27 +175,33 @@ export default function SiswaDashboard() {
         </Card>
       </div>
 
-      <div className="mt-6">
-        <Card>
-          <CardHeader
-            title="Sertifikat Saya"
-            action={<Link href="/dashboard/siswa/certificates" className="text-sm text-brand hover:underline">Kelola →</Link>}
-          />
-          {certificates.loading ? (
-            <Spinner className="h-6 w-6 text-brand" />
-          ) : myCerts.length === 0 ? (
-            <EmptyState title="Belum ada sertifikat" description="Selesaikan paket 100% untuk mengajukan sertifikat." />
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {myCerts.map((c) => (
-                <Badge key={c.id} tone={c.status === 'approved' ? 'success' : c.status === 'rejected' ? 'danger' : 'warning'}>
-                  {c.certificate_code ?? c.status}
-                </Badge>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
+      {/* Rekomendasi Belajar AI */}
+      <Card className="mt-6">
+        <CardHeader
+          title="Rekomendasi Langkah Belajar Berikutnya"
+          action={<Link href="/dashboard/siswa/ai-assistant" className="text-sm font-extrabold text-brand hover:underline">Analisis Progres AI →</Link>}
+        />
+        {recsApi.loading ? (
+          <Spinner />
+        ) : recs.length === 0 ? (
+          <p className="text-sm font-semibold text-muted">Semua materi kelas yang Anda ikuti sudah diselesaikan atau belum ada materi baru.</p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {recs.map((r) => (
+              <div key={r.classroom.id} className="rounded-[14px] border border-border p-3 text-sm">
+                <Link href={`/dashboard/siswa/classrooms/${r.classroom.id}`} className="font-extrabold text-brand hover:underline">
+                  {r.classroom.name}
+                </Link>
+                <ul className="mt-2 space-y-1 text-xs font-semibold text-muted">
+                  {r.suggested_materials.map((m) => (
+                    <li key={m.id}>• {m.title} ({m.content_type})</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
     </>
   );
 }

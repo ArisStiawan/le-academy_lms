@@ -112,9 +112,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (token) refreshMe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!token) return;
+    let active = true;
+    api
+      .get<{ data: { user: AuthUser; roles: string[] } }>('/auth/me')
+      .then(({ data }) => {
+        if (!active) return;
+        setUser(data.data.user);
+        setRoles(data.data.roles);
+        persist(token, data.data.user, data.data.roles);
+      })
+      .catch(() => {
+        // 401 → interceptor sudah arahkan ke login
+      });
+    return () => {
+      active = false;
+    };
+  }, [persist, token]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

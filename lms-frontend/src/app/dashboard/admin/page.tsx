@@ -2,57 +2,59 @@
 
 import Link from 'next/link';
 import { Badge, Card, CardHeader, EmptyState, PageHeader, Spinner, StatCard } from '@/components/ui';
-import { listOf, rupiah, useApi } from '@/lib/use-api';
+import { listOf, useApi } from '@/lib/use-api';
 
-interface Summary {
-  total_revenue: number;
-  paid_orders: number;
-  pending_orders: number;
-  total_packages: number;
-  per_package: { package: { id: number; title: string } | null; revenue: number; orders: number }[];
+interface AiUsage {
+  total_conversations: number;
+  total_messages: number;
+  total_tokens: number;
+  today_queries: number;
+  top_classrooms: { classroom_id: number; conversations_count: number; classroom?: { id: number; name: string } }[];
 }
 
 export default function AdminDashboard() {
   const users = useApi<unknown>('/users');
-  const summary = useApi<{ data: Summary }>('/orders/summary');
-  const certs = useApi<unknown>('/certificates?status=pending');
-  const curricula = useApi<unknown>('/curricula');
+  const classrooms = useApi<unknown>('/classrooms');
+  const certs = useApi<unknown>('/certificates?status=requested');
+  const aiUsage = useApi<{ data: AiUsage }>('/admin/ai/usage');
 
-  const userRows = listOf<{ id: number; institution_id: number | null }>(users.data);
-  const s = summary.data?.data ?? null;
+  const userRows = listOf<{ id: number }>(users.data);
+  const classRows = listOf<{ id: number; name: string; class_code: string; active_students_count?: number }>(classrooms.data);
   const pendingCerts = listOf<unknown>(certs.data);
-  const curr = listOf<unknown>(curricula.data);
+  const ai = aiUsage.data?.data;
 
   return (
     <>
-      <PageHeader title="Dasbor Administrator" description="Ringkasan seluruh platform LE Academy." />
+      <PageHeader title="Dasbor Administrator" description="Ringkasan platform Classroom & AI Learning Assistant LE Academy." />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Total Pendapatan" value={s ? rupiah(s.total_revenue) : '—'} tone="success" />
-        <StatCard label="Transaksi Lunas" value={s?.paid_orders ?? 0} tone="info" />
-        <StatCard label="Menunggu Bayar" value={s?.pending_orders ?? 0} tone="warning" />
-        <StatCard label="Sertifikat Pending" value={pendingCerts.length} tone="danger" />
+        <StatCard label="Total Pengguna" value={userRows.length} tone="brand" />
+        <StatCard label="Total Kelas" value={classRows.length} tone="info" />
+        <StatCard label="Sertifikat Menunggu" value={pendingCerts.length} tone="warning" />
+        <StatCard label="Query AI Hari Ini" value={ai?.today_queries ?? 0} hint={`${ai?.total_tokens ?? 0} token total`} tone="success" />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader
-            title="Pendapatan per Paket"
-            action={<Link href="/dashboard/admin/orders" className="text-sm text-brand hover:underline">Transaksi →</Link>}
+            title="Kelas Terbaru"
+            action={<Link href="/dashboard/admin/classrooms" className="text-sm font-extrabold text-brand hover:underline">Kelola Kelas →</Link>}
           />
-          {summary.loading ? (
-            <Spinner className="h-6 w-6 text-brand" />
-          ) : !s || s.per_package.length === 0 ? (
-            <EmptyState title="Belum ada pendapatan" />
+          {classrooms.loading ? (
+            <Spinner />
+          ) : classRows.length === 0 ? (
+            <EmptyState title="Belum ada kelas" />
           ) : (
             <ul className="space-y-2">
-              {s.per_package.map((row, i) => (
-                <li key={i} className="flex items-center justify-between rounded-[14px] border border-border px-3 py-2 text-sm">
-                  <span>{row.package?.title ?? 'Paket dihapus'}</span>
-                  <span className="flex items-center gap-3">
-                    <Badge tone="info">{row.orders} order</Badge>
-                    <span className="font-semibold">{rupiah(row.revenue)}</span>
-                  </span>
+              {classRows.slice(0, 5).map((c) => (
+                <li key={c.id} className="flex items-center justify-between rounded-[14px] border border-border px-3.5 py-2.5 text-sm">
+                  <Link href={`/dashboard/admin/classrooms/${c.id}`} className="font-extrabold hover:text-brand">
+                    {c.name}
+                  </Link>
+                  <div className="flex items-center gap-2">
+                    <Badge tone="brand">{c.class_code}</Badge>
+                    <Badge tone="info">{c.active_students_count ?? 0} siswa</Badge>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -61,26 +63,23 @@ export default function AdminDashboard() {
 
         <Card>
           <CardHeader
-            title="Statistik Platform"
+            title="Penggunaan AI per Kelas"
+            action={<Link href="/dashboard/admin/ai-settings" className="text-sm font-extrabold text-brand hover:underline">Pengaturan AI →</Link>}
           />
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <p className="text-sm text-muted">Total Pengguna</p>
-              <p className="text-xl font-semibold">{userRows.length}</p>
-            </div>
-            <div>
-              <p className="text-sm text-muted">Total Paket</p>
-              <p className="text-xl font-semibold">{s?.total_packages ?? 0}</p>
-            </div>
-            <div>
-              <p className="text-sm text-muted">Kurikulum</p>
-              <p className="text-xl font-semibold">{curr.length}</p>
-            </div>
-            <div>
-              <p className="text-sm text-muted">Sertifikat Pending</p>
-              <p className="text-xl font-semibold">{pendingCerts.length}</p>
-            </div>
-          </div>
+          {aiUsage.loading ? (
+            <Spinner />
+          ) : !ai || ai.top_classrooms.length === 0 ? (
+            <EmptyState title="Belum ada aktivitas AI" />
+          ) : (
+            <ul className="space-y-2">
+              {ai.top_classrooms.map((row) => (
+                <li key={row.classroom_id} className="flex items-center justify-between rounded-[14px] border border-border px-3.5 py-2.5 text-sm">
+                  <span className="font-extrabold">{row.classroom?.name ?? `Kelas #${row.classroom_id}`}</span>
+                  <Badge tone="success">{row.conversations_count} sesi</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       </div>
     </>

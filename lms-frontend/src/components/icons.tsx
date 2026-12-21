@@ -174,4 +174,6 @@ export const NAV_ICON: Record<string, (p: P) => ReactNode> = {
   wallet: Ic.wallet,
   grad: Ic.grad,
   clipboard: Ic.clipboard,
+  bolt: Ic.bolt,
+  sparkle: Ic.sparkle,
 };

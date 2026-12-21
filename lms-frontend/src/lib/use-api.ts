@@ -31,11 +31,27 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
   useEffect(() => {
-    reload();
+    if (!path) return;
+    let active = true;
+    api
+      .get<T>(path)
+      .then((res) => {
+        if (!active) return;
+        setData(res.data);
+        setError(null);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(apiError(err));
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, ...deps]);
 

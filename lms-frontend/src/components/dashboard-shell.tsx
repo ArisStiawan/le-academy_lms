@@ -4,17 +4,15 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
-import { NAV_ITEMS, ROLE_LABEL, dashboardFor, primaryRole, type Role } from '@/lib/roles';
+import { NAV_ITEMS, ROLE_LABEL, canAccess, dashboardFor, primaryRole, type Role } from '@/lib/roles';
 import { Badge, Button, Spinner } from '@/components/ui';
 import { Ic, NAV_ICON } from '@/components/icons';
 import api from '@/lib/api';
 
 const ROLE_ACCENT: Record<Role, string> = {
   admin: 'text-coral-dark',
-  mentor: 'text-brand-dark',
+  guru: 'text-brand-dark',
   siswa: 'text-sun-dark',
-  karyawan: 'text-mint-dark',
-  lembaga: 'text-sky-dark',
 };
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -27,7 +25,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const role: Role = primaryRole(roles);
   const navItems = NAV_ITEMS[role] ?? [];
 
-  // Menu aktif = href paling spesifik yang cocok (agar "Ringkasan" tidak ikut aktif di submenu).
   const activeHref =
     navItems
       .map((i) => i.href)
@@ -37,18 +34,39 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!loading && !user) {
       router.replace('/login');
+      return;
     }
-  }, [loading, user, router]);
+    if (!loading && user && pathname.startsWith('/dashboard') && !canAccess(roles, pathname)) {
+      router.replace(dashboardFor(roles));
+    }
+  }, [loading, user, roles, pathname, router]);
 
   useEffect(() => {
     if (!user) return;
-    api
-      .get<{ data: { data: { is_read: boolean }[] } }>('/notifications')
-      .then((res) => {
-        const items = res.data?.data?.data ?? [];
-        setUnread(items.filter((n) => !n.is_read).length);
-      })
-      .catch(() => setUnread(0));
+    let active = true;
+    const fetchNotifications = () => {
+      api
+        .get<{ unread_count?: number; data?: { data?: { is_read: boolean }[] } }>('/notifications')
+        .then((res) => {
+          if (!active) return;
+          if (typeof res.data?.unread_count === 'number') {
+            setUnread(res.data.unread_count);
+          } else {
+            const items = res.data?.data?.data ?? [];
+            setUnread(items.filter((n) => !n.is_read).length);
+          }
+        })
+        .catch(() => {
+          if (active) setUnread(0);
+        });
+    };
+
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [user, pathname]);
 
   if (!user) {
@@ -104,10 +122,19 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-border p-3">
+        <div className="space-y-1 border-t border-border p-3">
+          <Link
+            href="/dashboard/profile"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center gap-3 rounded-[14px] px-3 py-2 text-sm font-extrabold text-muted transition hover:bg-brand-soft hover:text-brand-dark"
+          >
+            <Ic.users className="h-5 w-5" />
+            Profil &amp; Akun
+          </Link>
           <Link
             href="/notifications"
-            className="flex items-center justify-between rounded-[14px] px-3 py-2.5 text-sm font-extrabold text-muted transition hover:bg-brand-soft hover:text-brand-dark"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center justify-between rounded-[14px] px-3 py-2 text-sm font-extrabold text-muted transition hover:bg-brand-soft hover:text-brand-dark"
           >
             <span className="flex items-center gap-3">
               <Ic.bell className="h-5 w-5" />
@@ -152,7 +179,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-3 sm:flex">
+            <Link href="/dashboard/profile" className="hidden items-center gap-3 rounded-[14px] px-2 py-1 transition hover:bg-brand-soft sm:flex">
               <div className="text-right">
                 <p className="text-sm font-extrabold leading-tight">{user.name}</p>
                 <p className="text-xs font-semibold text-muted">{user.email}</p>
@@ -160,7 +187,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <div className="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-sun to-coral font-display font-extrabold text-white">
                 {(user.name ?? '?').charAt(0).toUpperCase()}
               </div>
-            </div>
+            </Link>
             <Button variant="outline" size="sm" onClick={onLogout}>
               Keluar
             </Button>
