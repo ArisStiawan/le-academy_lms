@@ -3,215 +3,137 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\Classroom;
 use App\Models\Schedule;
+use App\Services\AuditLogger;
+use App\Services\ZoomMeetingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class ScheduleController extends Controller
 {
-    /**
-     * Daftar jadwal (bimbingan/webinar) — publik untuk yang aktif.
-     */
-    public function index(Request $request): JsonResponse
+    public function __construct(
+        private ZoomMeetingService $zoom,
+    ) {}
+
+    public function index(Request $request, Classroom $classroom): JsonResponse
     {
-        $user = $request->user();
+        abort_unless($classroom->canAccess($request->user()), 403, 'Kamu tidak memiliki akses ke kelas ini.');
 
-        $registeredIds = $user
-            ? $user->schedules()->pluck('schedules.id')->flip()
-            : collect();
-
-        $schedules = Schedule::with('mentor:id,name')
-            ->when($request->type, fn ($q) => $q->where('type', $request->type))
-            ->when(
-                ! $user?->isPlatformAdmin(),
-                fn ($q) => $q->where('is_active', true)
-            )
-            ->where('start_at', '>=', now()->subDay())
+        $schedules = $classroom->schedules()
+            ->with('creator:id,name')
             ->orderBy('start_at')
-            ->paginate(15);
-
-        // Tandai jadwal mana yang sudah diikuti user (untuk tombol daftar/batal).
-        $schedules->getCollection()->each(function (Schedule $schedule) use ($registeredIds) {
-            $schedule->setAttribute('is_registered', $registeredIds->has($schedule->id));
-        });
+            ->get();
 
         return response()->json([
-            'message' => 'Daftar jadwal berhasil diambil.',
+            'message' => 'Daftar jadwal kelas berhasil diambil.',
             'data' => $schedules,
         ]);
     }
 
-    /**
-     * Detail jadwal + jumlah peserta.
-     */
-    public function show(Request $request, Schedule $schedule): JsonResponse
+    public function mySchedules(Request $request): JsonResponse
     {
-        abort_unless(
-            $schedule->is_active || $request->user()?->isPlatformAdmin(),
-            403,
-            'Jadwal ini tidak aktif.'
-        );
+        $user = $request->user();
 
-        $schedule->loadCount('participants');
+        $query = Schedule::with(['classroom:id,name,class_code', 'creator:id,name'])
+            ->orderBy('start_at');
+
+        if ($user->hasRole('admin')) {
+            // Admin sees all
+        } elseif ($user->hasRole('guru')) {
+            $query->whereHas('classroom.teachers', fn ($q) => $q->where('users.id', $user->id));
+        } else {
+            $query->whereHas('classroom.enrollments', fn ($q) => $q
+                ->where('student_id', $user->id)
+                ->whereIn('status', ['active', 'completed']));
+        }
 
         return response()->json([
-            'message' => 'Detail jadwal berhasil diambil.',
-            'data' => $schedule,
+            'message' => 'Jadwal pembelajaran berhasil diambil.',
+            'data' => $query->paginate(20),
         ]);
     }
 
-    /**
-     * Buat jadwal baru — hanya admin platform atau pengelola lembaga.
-     */
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, Classroom $classroom): JsonResponse
     {
         $user = $request->user();
-        abort_unless(
-            $user->isPlatformAdmin() || $user->hasRole('mentor') || $user->hasRole('lembaga'),
-            403,
-            'Kamu tidak berhak membuat jadwal.'
-        );
+        abort_unless($classroom->canManage($user), 403, 'Hanya Admin atau Guru kelas yang dapat membuat jadwal.');
 
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'type' => ['required', 'in:bimbingan,webinar'],
-            'description' => ['nullable', 'string'],
-            'start_at' => ['required', 'date', 'after:now'],
-            'end_at' => ['nullable', 'date', 'after:start_at'],
-            'zoom_url' => ['nullable', 'url', 'max:2048'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'start_at' => ['required', 'date'],
+            'end_at' => ['required', 'date', 'after:start_at'],
+            'meeting_provider' => ['sometimes', Rule::in(['zoom', 'google_meet', 'other'])],
+            'meeting_url' => ['nullable', 'url', 'max:1000'],
+            'auto_create_zoom' => ['sometimes', 'boolean'],
         ]);
 
+        $provider = $validated['meeting_provider'] ?? 'zoom';
+        $meetingUrl = $validated['meeting_url'] ?? null;
+
+        if (! $meetingUrl && $provider === 'zoom' && ! empty($validated['auto_create_zoom'])) {
+            $start = \Carbon\Carbon::parse($validated['start_at']);
+            $end = \Carbon\Carbon::parse($validated['end_at']);
+            $meetingUrl = $this->zoom->createMeeting(
+                $validated['title'],
+                $start->toIso8601String(),
+                (int) $start->diffInMinutes($end)
+            );
+        }
+
         $schedule = Schedule::create([
-            'institution_id' => $user->isPlatformAdmin() ? ($request->institution_id ?? null) : $user->institution_id,
-            'mentor_id' => $request->mentor_id ?? $user->id,
+            'classroom_id' => $classroom->id,
+            'created_by' => $user->id,
             'title' => $validated['title'],
-            'type' => $validated['type'],
             'description' => $validated['description'] ?? null,
             'start_at' => $validated['start_at'],
-            'end_at' => $validated['end_at'] ?? null,
-            'zoom_url' => $validated['zoom_url'] ?? null,
-            'is_active' => true,
+            'end_at' => $validated['end_at'],
+            'meeting_provider' => $provider,
+            'meeting_url' => $meetingUrl,
         ]);
+
+        AuditLogger::log($user, 'schedule.created', 'schedule', $schedule->id);
 
         return response()->json([
             'message' => 'Jadwal berhasil dibuat.',
-            'data' => $schedule,
+            'data' => $schedule->load('creator:id,name'),
         ], 201);
     }
 
-    /**
-     * Update jadwal — hanya pengelola (admin platform / lembaga yang sama).
-     */
     public function update(Request $request, Schedule $schedule): JsonResponse
     {
         $user = $request->user();
-        abort_unless(
-            $user->isPlatformAdmin() || $schedule->institution_id === $user->institution_id,
-            403,
-            'Kamu tidak berhak mengubah jadwal ini.'
-        );
+        abort_unless($schedule->classroom->canManage($user), 403, 'Kamu tidak berhak mengubah jadwal ini.');
 
         $validated = $request->validate([
-            'title' => ['sometimes', 'string', 'max:255'],
-            'type' => ['sometimes', 'in:bimbingan,webinar'],
-            'description' => ['sometimes', 'nullable', 'string'],
+            'title' => ['sometimes', 'required', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:5000'],
             'start_at' => ['sometimes', 'date'],
-            'end_at' => ['sometimes', 'nullable', 'date', 'after:start_at'],
-            'zoom_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
-            'is_active' => ['sometimes', 'boolean'],
+            'end_at' => ['sometimes', 'date', 'after:start_at'],
+            'meeting_provider' => ['sometimes', Rule::in(['zoom', 'google_meet', 'other'])],
+            'meeting_url' => ['nullable', 'url', 'max:1000'],
         ]);
 
         $schedule->update($validated);
+        AuditLogger::log($user, 'schedule.updated', 'schedule', $schedule->id);
 
         return response()->json([
             'message' => 'Jadwal berhasil diperbarui.',
-            'data' => $schedule,
+            'data' => $schedule->fresh(),
         ]);
     }
 
-    /**
-     * Hapus jadwal — hanya pengelola.
-     */
     public function destroy(Request $request, Schedule $schedule): JsonResponse
     {
         $user = $request->user();
-        abort_unless(
-            $user->isPlatformAdmin() || $schedule->institution_id === $user->institution_id,
-            403,
-            'Kamu tidak berhak menghapus jadwal ini.'
-        );
+        abort_unless($schedule->classroom->canManage($user), 403, 'Kamu tidak berhak menghapus jadwal ini.');
 
+        $id = $schedule->id;
         $schedule->delete();
+        AuditLogger::log($user, 'schedule.deleted', 'schedule', $id);
 
-        return response()->json([
-            'message' => 'Jadwal berhasil dihapus.',
-        ]);
-    }
-
-    /**
-     * Daftar ke jadwal (webinar/bimbingan) — user mana pun yang login.
-     */
-    public function register(Request $request, Schedule $schedule): JsonResponse
-    {
-        if (! $schedule->is_active) {
-            return response()->json(['message' => 'Jadwal ini tidak aktif.'], 422);
-        }
-
-        if ($schedule->start_at->isPast()) {
-            return response()->json(['message' => 'Jadwal sudah dimulai.'], 422);
-        }
-
-        $user = $request->user();
-
-        $already = $schedule->participants()->where('user_id', $user->id)->exists();
-        if ($already) {
-            return response()->json([
-                'message' => 'Kamu sudah terdaftar di jadwal ini.',
-                'data' => ['is_registered' => true],
-            ], 200);
-        }
-
-        $schedule->participants()->attach($user->id);
-
-        return response()->json([
-            'message' => 'Berhasil mendaftar ke jadwal.',
-            'data' => ['is_registered' => true, 'zoom_url' => $schedule->zoom_url],
-        ], 201);
-    }
-
-    /**
-     * Batalkan pendaftaran.
-     */
-    public function unregister(Request $request, Schedule $schedule): JsonResponse
-    {
-        $user = $request->user();
-        $schedule->participants()->detach($user->id);
-
-        return response()->json([
-            'message' => 'Pendaftaran dibatalkan.',
-            'data' => ['is_registered' => false],
-        ]);
-    }
-
-    /**
-     * Jadwal yang saya ikuti.
-     */
-    public function mySchedules(Request $request): JsonResponse
-    {
-        $schedules = $request->user()
-            ->schedules()
-            ->when($request->type, fn ($q) => $q->where('schedules.type', $request->type))
-            ->with('mentor:id,name')
-            ->orderBy('start_at')
-            ->paginate(15);
-
-        $schedules->getCollection()->each(
-            fn (Schedule $schedule) => $schedule->setAttribute('is_registered', true)
-        );
-
-        return response()->json([
-            'message' => 'Jadwal saya berhasil diambil.',
-            'data' => $schedules,
-        ]);
+        return response()->json(['message' => 'Jadwal berhasil dihapus.']);
     }
 }

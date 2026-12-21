@@ -4,16 +4,17 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Str;
 
 class Certificate extends Model
 {
     protected $fillable = [
-        'user_id',
         'enrollment_id',
+        'student_id',
+        'classroom_id',
+        'certificate_number',
         'status',
-        'certificate_code',
-        'notes',
+        'rejection_reason',
+        'verified_by',
         'issued_at',
     ];
 
@@ -24,25 +25,23 @@ class Certificate extends Model
         ];
     }
 
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
-
     public function enrollment(): BelongsTo
     {
-        return $this->belongsTo(Enrollment::class);
+        return $this->belongsTo(ClassEnrollment::class, 'enrollment_id');
     }
 
-    /**
-     * Generate kode sertifikat unik, format: CERT-XXXXXXXX-YYYY
-     */
-    public static function generateCode(): string
+    public function student(): BelongsTo
     {
-        do {
-            $code = 'CERT-'.strtoupper(Str::random(8)).'-'.date('Y');
-        } while (static::where('certificate_code', $code)->exists());
+        return $this->belongsTo(User::class, 'student_id');
+    }
 
-        return $code;
+    public function classroom(): BelongsTo
+    {
+        return $this->belongsTo(Classroom::class);
+    }
+
+    public function verifier(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'verified_by');
     }
 }

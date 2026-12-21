@@ -3,13 +3,17 @@
 use App\Http\Controllers\Api\V1\ActivityLogController;
 use App\Http\Controllers\Api\V1\AssignmentController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CertificateController;
 use App\Http\Controllers\Api\V1\ClassroomController;
+use App\Http\Controllers\Api\V1\DiscussionController;
 use App\Http\Controllers\Api\V1\ExamController;
 use App\Http\Controllers\Api\V1\LeaderboardController;
 use App\Http\Controllers\Api\V1\LevelController;
 use App\Http\Controllers\Api\V1\MaterialController;
+use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\ProgressController;
+use App\Http\Controllers\Api\V1\ScheduleController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,8 +24,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
     });
 
-    // Public invitation preview
+    // Public invitation preview & certificate verification
     Route::get('/invitations/{token}', [ClassroomController::class, 'showInvitation']);
+    Route::get('/certificates/verify/{certificateNumber}', [CertificateController::class, 'verify']);
 
     // Protected routes
     Route::middleware('auth:sanctum')->group(function () {
@@ -93,10 +98,39 @@ Route::prefix('v1')->group(function () {
         Route::get('/exam-attempts/{attempt}/result', [ExamController::class, 'result']);
         Route::patch('/exam-answers/{answer}/grade', [ExamController::class, 'gradeAnswer']);
 
+        // Discussions
+        Route::get('/classrooms/{classroom}/discussions', [DiscussionController::class, 'index']);
+        Route::post('/classrooms/{classroom}/discussions', [DiscussionController::class, 'store']);
+        Route::get('/discussions/{discussion}', [DiscussionController::class, 'show']);
+        Route::post('/discussions/{discussion}/comments', [DiscussionController::class, 'storeComment']);
+        Route::delete('/discussions/{discussion}', [DiscussionController::class, 'destroy']);
+        Route::delete('/comments/{comment}', [DiscussionController::class, 'destroyComment']);
+
+        // Schedules
+        Route::get('/schedules/me', [ScheduleController::class, 'mySchedules']);
+        Route::get('/classrooms/{classroom}/schedules', [ScheduleController::class, 'index']);
+        Route::post('/classrooms/{classroom}/schedules', [ScheduleController::class, 'store']);
+        Route::patch('/schedules/{schedule}', [ScheduleController::class, 'update']);
+        Route::delete('/schedules/{schedule}', [ScheduleController::class, 'destroy']);
+
         // Progress & Gamification
         Route::get('/progress/me', [ProgressController::class, 'myProgress']);
         Route::get('/classrooms/{classroom}/progress', [ProgressController::class, 'classroomProgress']);
         Route::get('/gamification/me', [LeaderboardController::class, 'myGamification']);
         Route::get('/leaderboard', [LeaderboardController::class, 'index']);
+
+        // Certificates
+        Route::get('/classrooms/{classroom}/certificate-eligibility', [CertificateController::class, 'eligibility']);
+        Route::post('/certificates', [CertificateController::class, 'store']);
+        Route::get('/certificates/me', [CertificateController::class, 'myCertificates']);
+        Route::get('/certificates', [CertificateController::class, 'index']);
+        Route::patch('/certificates/{certificate}/approve', [CertificateController::class, 'approve']);
+        Route::patch('/certificates/{certificate}/reject', [CertificateController::class, 'reject']);
+
+        // Notifications
+        Route::get('/notifications', [NotificationController::class, 'index']);
+        Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markRead']);
+        Route::patch('/notifications/read-all', [NotificationController::class, 'markAllRead']);
+        Route::delete('/notifications/{notification}', [NotificationController::class, 'destroy']);
     });
 });

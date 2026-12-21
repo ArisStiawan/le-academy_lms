@@ -4,226 +4,198 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Certificate;
-use App\Models\Enrollment;
+use App\Models\Classroom;
+use App\Models\Notification;
+use App\Services\AuditLogger;
+use App\Services\CertificateEligibilityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Str;
 
 class CertificateController extends Controller
 {
-    /**
-     * Siswa mengajukan permohonan sertifikat.
-     * Syarat: progress_pct harus 100%.
-     */
-    public function request(Request $request): JsonResponse
+    public function __construct(
+        private CertificateEligibilityService $eligibility,
+    ) {}
+
+    public function eligibility(Request $request, Classroom $classroom): JsonResponse
     {
+        $user = $request->user();
+        abort_unless($user->hasRole('siswa') && $classroom->hasActiveStudent($user), 403, 'Kamu tidak terdaftar di kelas ini.');
+
+        $result = $this->eligibility->evaluate($classroom, $user);
+
+        return response()->json([
+            'message' => 'Status kelayakan sertifikat berhasil diperiksa.',
+            'data' => [
+                'eligible' => $result['eligible'],
+                'reasons' => $result['reasons'],
+                'summary' => $result['summary'],
+            ],
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->hasRole('siswa'), 403, 'Hanya Siswa yang dapat mengajukan sertifikat.');
+
         $validated = $request->validate([
-            'enrollment_id' => ['required', 'integer', 'exists:enrollments,id'],
+            'classroom_id' => ['required', 'integer', 'exists:classrooms,id'],
         ]);
 
-        $enrollment = Enrollment::with('package:id,title')
-            ->where('id', $validated['enrollment_id'])
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $classroom = Classroom::findOrFail($validated['classroom_id']);
+        $eval = $this->eligibility->evaluate($classroom, $user);
 
-        if (! $enrollment->isCompleted()) {
-            throw ValidationException::withMessages([
-                'enrollment_id' => [
-                    'Progres belajar harus 100% untuk mengajukan sertifikat. '
-                    ."Progres Anda saat ini: {$enrollment->progress_pct}%.",
-                ],
-            ]);
+        if (! $eval['enrollment']) {
+            abort(403, 'Kamu tidak terdaftar di kelas ini.');
         }
 
-        $existing = Certificate::where('enrollment_id', $enrollment->id)->first();
-
-        if ($existing) {
+        if (! $eval['eligible']) {
             return response()->json([
-                'message' => 'Permohonan sertifikat sudah pernah diajukan.',
-                'data' => ['certificate_id' => $existing->id, 'status' => $existing->status],
+                'message' => 'Persyaratan kelulusan kelas belum terpenuhi.',
+                'errors' => ['classroom_id' => $eval['reasons']],
+                'data' => $eval['summary'],
+            ], 422);
+        }
+
+        $existing = Certificate::where('enrollment_id', $eval['enrollment']->id)->first();
+        if ($existing && $existing->status !== 'rejected') {
+            return response()->json([
+                'message' => 'Pengajuan sertifikat sudah ada.',
+                'data' => $existing,
             ], 409);
         }
 
-        $certificate = Certificate::create([
-            'user_id' => $request->user()->id,
-            'enrollment_id' => $enrollment->id,
-            'status' => 'pending',
-        ]);
+        $certificate = Certificate::updateOrCreate(
+            ['enrollment_id' => $eval['enrollment']->id],
+            [
+                'student_id' => $user->id,
+                'classroom_id' => $classroom->id,
+                'status' => 'requested',
+                'rejection_reason' => null,
+            ]
+        );
+
+        AuditLogger::log($user, 'certificate.requested', 'certificate', $certificate->id);
 
         return response()->json([
-            'message' => 'Permohonan sertifikat berhasil diajukan. Menunggu persetujuan admin.',
-            'data' => [
-                'certificate_id' => $certificate->id,
-                'package' => $enrollment->package->only('id', 'title'),
-                'status' => $certificate->status,
-            ],
+            'message' => 'Pengajuan sertifikat berhasil dikirim dan menunggu verifikasi Admin.',
+            'data' => $certificate->load('classroom:id,name'),
         ], 201);
     }
 
-    /**
-     * Admin/mentor menyetujui sertifikat dan men-generate kode unik.
-     */
-    public function approve(Request $request, Certificate $certificate): JsonResponse
+    public function myCertificates(Request $request): JsonResponse
     {
-        abort_unless(
-            $request->user()->hasAnyRole(['admin', 'mentor', 'lembaga']),
-            403,
-            'Hanya admin, mentor, atau lembaga yang dapat menyetujui sertifikat.'
-        );
-
-        $certificate->loadMissing('enrollment.package');
-
-        abort_unless(
-            $request->user()->canAccessInstitution(
-                $certificate->enrollment?->package?->institution_id
-            ),
-            403,
-            'Kamu tidak memiliki izin untuk memproses sertifikat ini.'
-        );
-
-        if ($certificate->status !== 'pending') {
-            return response()->json([
-                'message' => "Sertifikat ini sudah diproses (status: {$certificate->status}).",
-            ], 422);
-        }
-
-        $certificate->status = 'approved';
-        $certificate->certificate_code = Certificate::generateCode();
-        $certificate->issued_at = now();
-        $certificate->notes = null;
-        $certificate->save();
-
-        return response()->json([
-            'message' => 'Sertifikat berhasil disetujui.',
-            'data' => [
-                'certificate_id' => $certificate->id,
-                'certificate_code' => $certificate->certificate_code,
-                'issued_at' => $certificate->issued_at,
-                'user_id' => $certificate->user_id,
-            ],
-        ]);
-    }
-
-    /**
-     * Admin/mentor menolak sertifikat dengan alasan.
-     */
-    public function reject(Request $request, Certificate $certificate): JsonResponse
-    {
-        abort_unless(
-            $request->user()->hasAnyRole(['admin', 'mentor', 'lembaga']),
-            403,
-            'Hanya admin, mentor, atau lembaga yang dapat menolak sertifikat.'
-        );
-
-        $certificate->loadMissing('enrollment.package');
-
-        abort_unless(
-            $request->user()->canAccessInstitution(
-                $certificate->enrollment?->package?->institution_id
-            ),
-            403,
-            'Kamu tidak memiliki izin untuk memproses sertifikat ini.'
-        );
-
-        if ($certificate->status !== 'pending') {
-            return response()->json([
-                'message' => "Sertifikat ini sudah diproses (status: {$certificate->status}).",
-            ], 422);
-        }
-
-        $validated = $request->validate([
-            'notes' => ['nullable', 'string', 'max:1000'],
-        ]);
-
-        $certificate->status = 'rejected';
-        $certificate->notes = $validated['notes'] ?? null;
-        $certificate->save();
-
-        return response()->json([
-            'message' => 'Sertifikat ditolak.',
-            'data' => [
-                'certificate_id' => $certificate->id,
-                'status' => $certificate->status,
-                'notes' => $certificate->notes,
-            ],
-        ]);
-    }
-
-    /**
-     * Daftar semua sertifikat (admin/mentor/lembaga). Bisa filter by status.
-     */
-    public function index(Request $request): JsonResponse
-    {
-        abort_unless(
-            $request->user()->hasAnyRole(['admin', 'mentor', 'lembaga']),
-            403,
-            'Hanya admin, mentor, atau lembaga yang dapat melihat semua sertifikat.'
-        );
-
-        $certs = Certificate::with(
-            'user:id,name,email',
-            'enrollment.package:id,title'
-        )
-            ->when(
-                ! $request->user()->isPlatformAdmin(),
-                fn ($q) => $q->whereHas(
-                    'enrollment.package',
-                    fn ($p) => $p->where('institution_id', $request->user()->institution_id)
-                )
-            )
-            ->when($request->status, fn ($q) => $q->where('status', $request->status))
-            ->latest()
-            ->paginate(15);
-
-        return response()->json([
-            'message' => 'Daftar sertifikat berhasil diambil.',
-            'data' => $certs,
-        ]);
-    }
-
-    /**
-     * Sertifikat milik siswa yang sedang login.
-     */
-    public function mine(Request $request): JsonResponse
-    {
-        $certs = Certificate::with('enrollment.package:id,title')
-            ->where('user_id', $request->user()->id)
-            ->latest()
+        $certificates = Certificate::with('classroom:id,name,class_code')
+            ->where('student_id', $request->user()->id)
+            ->latest('id')
             ->get();
 
         return response()->json([
-            'message' => 'Sertifikat Anda berhasil diambil.',
-            'data' => $certs,
+            'message' => 'Daftar sertifikat saya berhasil diambil.',
+            'data' => $certificates,
         ]);
     }
 
-    /**
-     * Verifikasi sertifikat secara publik via kode — tidak butuh login.
-     */
-    public function verify(string $code): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $cert = Certificate::with(
-            'user:id,name',
-            'enrollment.package:id,title'
-        )
-            ->where('certificate_code', strtoupper($code))
-            ->where('status', 'approved')
-            ->first();
+        $user = $request->user();
+        abort_unless($user->hasRole('admin'), 403, 'Hanya Admin yang berhak melihat seluruh pengajuan sertifikat.');
 
-        if (! $cert) {
-            return response()->json([
-                'valid' => false,
-                'message' => 'Kode sertifikat tidak valid atau belum disetujui.',
-            ], 404);
-        }
+        $certificates = Certificate::with(['student:id,name,email', 'classroom:id,name,class_code', 'verifier:id,name'])
+            ->when($request->status, fn ($q) => $q->where('status', $request->status))
+            ->latest('id')
+            ->paginate(20);
 
         return response()->json([
-            'valid' => true,
+            'message' => 'Daftar pengajuan sertifikat berhasil diambil.',
+            'data' => $certificates,
+        ]);
+    }
+
+    public function approve(Request $request, Certificate $certificate): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->hasRole('admin'), 403, 'Hanya Admin yang berhak menyetujui sertifikat.');
+        abort_unless(in_array($certificate->status, ['requested', 'rejected'], true), 422, 'Sertifikat sudah diterbitkan.');
+
+        $certNumber = 'LEA-'.now()->format('Ym').'-'.strtoupper(Str::random(6));
+
+        $certificate->update([
+            'certificate_number' => $certNumber,
+            'status' => 'issued',
+            'rejection_reason' => null,
+            'verified_by' => $user->id,
+            'issued_at' => now(),
+        ]);
+
+        $certificate->enrollment()->update([
+            'status' => 'completed',
+            'completed_at' => now(),
+        ]);
+
+        Notification::create([
+            'user_id' => $certificate->student_id,
+            'title' => 'Sertifikat Diterbitkan',
+            'message' => "Selamat! Sertifikat kelas {$certificate->classroom->name} telah diterbitkan ({$certNumber}).",
+            'type' => 'certificate',
+            'data' => ['certificate_id' => $certificate->id, 'certificate_number' => $certNumber],
+        ]);
+
+        AuditLogger::log($user, 'certificate.issued', 'certificate', $certificate->id);
+
+        return response()->json([
+            'message' => 'Sertifikat berhasil diverifikasi dan diterbitkan.',
+            'data' => $certificate->fresh()->load('student:id,name', 'classroom:id,name'),
+        ]);
+    }
+
+    public function reject(Request $request, Certificate $certificate): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->hasRole('admin'), 403, 'Hanya Admin yang berhak menolak sertifikat.');
+
+        $validated = $request->validate([
+            'rejection_reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $certificate->update([
+            'status' => 'rejected',
+            'rejection_reason' => $validated['rejection_reason'],
+            'verified_by' => $user->id,
+        ]);
+
+        Notification::create([
+            'user_id' => $certificate->student_id,
+            'title' => 'Pengajuan Sertifikat Ditolak',
+            'message' => "Pengajuan sertifikat ditolak: {$validated['rejection_reason']}",
+            'type' => 'certificate',
+            'data' => ['certificate_id' => $certificate->id],
+        ]);
+
+        AuditLogger::log($user, 'certificate.rejected', 'certificate', $certificate->id);
+
+        return response()->json([
+            'message' => 'Pengajuan sertifikat ditolak.',
+            'data' => $certificate->fresh(),
+        ]);
+    }
+
+    public function verify(string $certificateNumber): JsonResponse
+    {
+        $certificate = Certificate::with(['student:id,name', 'classroom:id,name'])
+            ->where('certificate_number', $certificateNumber)
+            ->where('status', 'issued')
+            ->firstOrFail();
+
+        return response()->json([
+            'message' => 'Sertifikat valid.',
             'data' => [
-                'certificate_code' => $cert->certificate_code,
-                'holder' => $cert->user->name,
-                'package' => $cert->enrollment->package->title,
-                'issued_at' => $cert->issued_at,
+                'certificate_number' => $certificate->certificate_number,
+                'student_name' => $certificate->student->name,
+                'classroom_name' => $certificate->classroom->name,
+                'issued_at' => $certificate->issued_at,
             ],
         ]);
     }
