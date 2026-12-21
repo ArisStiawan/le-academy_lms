@@ -69,7 +69,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     };
   }, [user, pathname]);
 
-  if (!user) {
+  if (loading || !user) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Spinner className="h-8 w-8 text-brand" />

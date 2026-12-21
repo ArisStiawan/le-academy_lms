@@ -42,13 +42,31 @@ function readStoredRoles(): string[] {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(() => readStoredUser());
-  const [roles, setRoles] = useState<string[]>(() => readStoredRoles());
-  const [token, setToken] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return localStorage.getItem(STORAGE_KEYS.token);
-  });
-  const [loading, setLoading] = useState<boolean>(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [roles, setRoles] = useState<string[]>([]);
+  const [token, setToken] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    let active = true;
+    const storedToken = localStorage.getItem(STORAGE_KEYS.token);
+    const storedUser = readStoredUser();
+    const storedRoles = readStoredRoles();
+
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (storedToken && storedUser) {
+        setToken(storedToken);
+        setUser(storedUser);
+        setRoles(storedRoles);
+      }
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const persist = useCallback((t: string, u: AuthUser, r: string[]) => {
     localStorage.setItem(STORAGE_KEYS.token, t);

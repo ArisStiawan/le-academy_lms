@@ -35,6 +35,7 @@ export function AiChatPanel({ classroomId, classroomName }: { classroomId?: numb
   const [streamingRefs, setStreamingRefs] = useState<AiReference[]>([]);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const skipLoadIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +65,10 @@ export function AiChatPanel({ classroomId, classroomName }: { classroomId?: numb
 
   useEffect(() => {
     if (!selectedId) return;
+    if (skipLoadIdRef.current === selectedId) {
+      skipLoadIdRef.current = null;
+      return;
+    }
     let active = true;
     api
       .get<{ data: { messages: AiMsg[] } }>(`/ai/conversations/${selectedId}`)
@@ -135,6 +140,7 @@ export function AiChatPanel({ classroomId, classroomName }: { classroomId?: numb
         });
         const created = res.data.data;
         activeConvId = created.id;
+        skipLoadIdRef.current = created.id;
         setConvs((prev) => [created, ...prev]);
         setSelectedId(created.id);
       } catch (err) {
