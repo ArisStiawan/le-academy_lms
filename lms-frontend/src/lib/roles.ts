@@ -26,6 +26,7 @@ export const NAV_ITEMS: Record<Role, { href: string; label: string; icon: string
   guru: [
     { href: '/dashboard/guru', label: 'Ringkasan', icon: 'home' },
     { href: '/dashboard/guru/classrooms', label: 'Kelas Saya', icon: 'book' },
+    { href: '/dashboard/guru/students', label: 'Daftar Siswa', icon: 'users' },
     { href: '/dashboard/guru/schedules', label: 'Jadwal Sesi', icon: 'calendar' },
     { href: '/dashboard/profile', label: 'Profil Saya', icon: 'users' },
   ],

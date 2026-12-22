@@ -607,21 +607,26 @@ function AssignmentsTab({
     }
   }
 
-  async function loadSubmissions(assignmentId: number) {
-    setReviewAssignmentId(assignmentId);
+  async function fetchSubmissions(assignmentId: number) {
+    const res = await api.get(`/assignments/${assignmentId}/submissions`);
+    const rows = listOf<Submission>(res.data);
+    setSubmissions(rows);
+    const init: Record<number, { score: string; feedback: string }> = {};
+    rows.forEach((s) => {
+      init[s.id] = {
+        score: String(s.grade?.score ?? s.grade?.ai_suggested_score ?? ''),
+        feedback: s.grade?.feedback ?? s.grade?.ai_feedback ?? '',
+      };
+    });
+    setGradeInputs(init);
+    return rows;
+  }
+
+  async function loadSubmissions(assignmentId: number, keepPanelOpen = true) {
+    if (keepPanelOpen) setReviewAssignmentId(assignmentId);
     setLoadingSubs(true);
     try {
-      const res = await api.get(`/assignments/${assignmentId}/submissions`);
-      const rows = listOf<Submission>(res.data);
-      setSubmissions(rows);
-      const init: Record<number, { score: string; feedback: string }> = {};
-      rows.forEach((s) => {
-        init[s.id] = {
-          score: String(s.grade?.score ?? s.grade?.ai_suggested_score ?? ''),
-          feedback: s.grade?.feedback ?? s.grade?.ai_feedback ?? '',
-        };
-      });
-      setGradeInputs(init);
+      await fetchSubmissions(assignmentId);
     } catch (err) {
       onError(apiError(err));
     } finally {
@@ -660,8 +665,10 @@ function AssignmentsTab({
         feedback: val.feedback || null,
         grading_type: 'ai_assisted',
       });
-      onNotice('Nilai tugas dipublikasikan ke siswa.');
-      await loadSubmissions(assignmentId);
+      // Muat ulang daftar pengumpulan tanpa membuka panel kembali, lalu tutup panel review.
+      await loadSubmissions(assignmentId, false);
+      setReviewAssignmentId(null);
+      onNotice('Nilai tugas berhasil dikonfirmasi dan dipublikasikan.');
     } catch (err) {
       onError(apiError(err));
     }
@@ -1155,22 +1162,27 @@ function ExamsTab({
     }
   }
 
-  async function loadAttempts(examId: number) {
-    setReviewExamId(examId);
-    try {
-      const res = await api.get(`/exams/${examId}/attempts`);
-      const rows = listOf<ExamAttempt>(res.data);
-      setAttemptsList(rows);
-      const map: Record<number, { score: string; feedback: string }> = {};
-      rows.forEach((att) => {
-        (att.answers ?? []).forEach((ans) => {
-          map[ans.id] = {
-            score: String(ans.score ?? ans.ai_suggested_score ?? ''),
-            feedback: ans.feedback ?? ans.ai_feedback ?? '',
-          };
-        });
+  async function fetchAttempts(examId: number) {
+    const res = await api.get(`/exams/${examId}/attempts`);
+    const rows = listOf<ExamAttempt>(res.data);
+    setAttemptsList(rows);
+    const map: Record<number, { score: string; feedback: string }> = {};
+    rows.forEach((att) => {
+      (att.answers ?? []).forEach((ans) => {
+        map[ans.id] = {
+          score: String(ans.score ?? ans.ai_suggested_score ?? ''),
+          feedback: ans.feedback ?? ans.ai_feedback ?? '',
+        };
       });
-      setEssayInputs(map);
+    });
+    setEssayInputs(map);
+    return rows;
+  }
+
+  async function loadAttempts(examId: number, keepPanelOpen = true) {
+    if (keepPanelOpen) setReviewExamId(examId);
+    try {
+      await fetchAttempts(examId);
     } catch (err) {
       onError(apiError(err));
     }
@@ -1196,14 +1208,26 @@ function ExamsTab({
   async function confirmEssayGrade(answerId: number, examId: number) {
     const val = essayInputs[answerId];
     if (!val || val.score === '') return;
+    onError(null);
     try {
       await api.patch(`/exam-answers/${answerId}/grade`, {
         score: Number(val.score),
         feedback: val.feedback || null,
         grading_type: 'ai_assisted',
       });
-      onNotice('Nilai esai berhasil dikonfirmasi.');
-      await loadAttempts(examId);
+      const rows = await fetchAttempts(examId);
+      // Tutup panel review bila tidak ada lagi jawaban esai yang menunggu koreksi.
+      const hasPendingEssay = rows.some((att) =>
+        (att.answers ?? []).some(
+          (ans) => ans.question?.question_type === 'essay' && ans.status !== 'published',
+        ),
+      );
+      if (!hasPendingEssay) {
+        setReviewExamId(null);
+        onNotice('Nilai esai terakhir dikonfirmasi — panel review ditutup.');
+      } else {
+        onNotice('Nilai esai berhasil dikonfirmasi.');
+      }
     } catch (err) {
       onError(apiError(err));
     }

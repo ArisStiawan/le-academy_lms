@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\ProgressController;
 use App\Http\Controllers\Api\V1\ScheduleController;
+use App\Http\Controllers\Api\V1\TeacherController;
 use App\Http\Controllers\Api\V1\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -71,6 +72,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/invitations/{token}/accept', [ClassroomController::class, 'acceptInvitation']);
         Route::post('/invitations/{token}/decline', [ClassroomController::class, 'declineInvitation']);
         Route::get('/classrooms/{classroom}/students/{student}/detail', [ClassroomController::class, 'studentDetail']);
+
+        // Pusat Siswa (Guru/Admin) — daftar & rincian siswa lintas kelas yang diajar
+        Route::get('/teacher/students', [TeacherController::class, 'students']);
+        Route::get('/teacher/students/{student}/detail', [TeacherController::class, 'studentDetail']);
         Route::get('/classrooms/{classroom}/ai-insights', [AiController::class, 'classroomInsights']);
 
         // Materials & Private Files
