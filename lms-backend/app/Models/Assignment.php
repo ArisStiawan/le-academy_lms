@@ -44,4 +44,9 @@ class Assignment extends Model
     {
         return $this->hasMany(Submission::class);
     }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(AssignmentAttachment::class);
+    }
 }

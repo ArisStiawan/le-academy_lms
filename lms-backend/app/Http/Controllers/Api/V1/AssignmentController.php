@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Assignment;
+use App\Models\AssignmentAttachment;
 use App\Models\Classroom;
 use App\Models\Grade;
 use App\Models\Notification;
@@ -33,7 +34,7 @@ class AssignmentController extends Controller
         $isManager = $classroom->canManage($user);
 
         $assignments = $classroom->assignments()
-            ->with('creator:id,name')
+            ->with('creator:id,name', 'attachments')
             ->when(! $isManager, fn ($q) => $q->where('status', '!=', 'draft'))
             ->latest('id')
             ->get();
@@ -77,6 +78,8 @@ class AssignmentController extends Controller
             'xp_reward' => ['sometimes', 'integer', 'min:0', 'max:1000'],
             'is_required' => ['sometimes', 'boolean'],
             'status' => ['sometimes', Rule::in(['draft', 'published', 'closed'])],
+            'files' => ['sometimes', 'array', 'max:5'],
+            'files.*' => ['file', 'max:20480', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,txt,md,png,jpg,jpeg,zip'],
         ]);
 
         $assignment = Assignment::create([
@@ -91,11 +94,18 @@ class AssignmentController extends Controller
             'status' => $validated['status'] ?? 'published',
         ]);
 
+        if ($request->hasFile('files')) {
+            foreach ($request->file('files') as $file) {
+                $stored = $this->storage->store($file, "classrooms/{$classroom->id}/assignments/{$assignment->id}");
+                $assignment->attachments()->create($stored);
+            }
+        }
+
         AuditLogger::log($user, 'assignment.created', 'assignment', $assignment->id);
 
         return response()->json([
             'message' => 'Tugas berhasil dibuat.',
-            'data' => $assignment->load('creator:id,name'),
+            'data' => $assignment->load('creator:id,name', 'attachments'),
         ], 201);
     }
 
@@ -110,7 +120,7 @@ class AssignmentController extends Controller
             abort(404, 'Tugas belum dipublikasikan.');
         }
 
-        $assignment->load('creator:id,name', 'classroom:id,name,passing_score');
+        $assignment->load('creator:id,name', 'classroom:id,name,passing_score', 'attachments');
 
         if (! $isManager) {
             $sub = Submission::with('files', 'grade')
@@ -147,21 +157,72 @@ class AssignmentController extends Controller
             'xp_reward' => ['sometimes', 'integer', 'min:0', 'max:1000'],
             'is_required' => ['sometimes', 'boolean'],
             'status' => ['sometimes', Rule::in(['draft', 'published', 'closed'])],
+            'files' => ['sometimes', 'array', 'max:5'],
+            'files.*' => ['file', 'max:20480', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,txt,md,png,jpg,jpeg,zip'],
         ]);
 
-        $assignment->update($validated);
+        $assignment->update(array_intersect_key($validated, array_flip([
+            'title', 'description', 'due_at', 'max_score', 'xp_reward', 'is_required', 'status',
+        ])));
+
+        if ($request->hasFile('files')) {
+            $room = 5 - $assignment->attachments()->count();
+            if ($room < 1) {
+                return response()->json(['message' => 'Maksimal 5 lampiran per tugas.'], 422);
+            }
+            foreach (array_slice($request->file('files'), 0, $room) as $file) {
+                $stored = $this->storage->store($file, "classrooms/{$assignment->classroom_id}/assignments/{$assignment->id}");
+                $assignment->attachments()->create($stored);
+            }
+        }
+
         AuditLogger::log($user, 'assignment.updated', 'assignment', $assignment->id);
 
         return response()->json([
             'message' => 'Tugas berhasil diperbarui.',
-            'data' => $assignment->fresh(),
+            'data' => $assignment->fresh()->load('attachments'),
         ]);
+    }
+
+    public function destroyAttachment(Request $request, AssignmentAttachment $attachment): JsonResponse
+    {
+        $assignment = $attachment->assignment;
+        abort_unless($assignment->classroom->canManage($request->user()), 403, 'Kamu tidak berhak mengubah tugas ini.');
+
+        $this->storage->delete($attachment->storage_disk, $attachment->file_path);
+        $assignmentId = $assignment->id;
+        $attachmentId = $attachment->id;
+        $attachment->delete();
+
+        AuditLogger::log($request->user(), 'assignment.attachment_deleted', 'assignment_attachment', $attachmentId, [
+            'assignment_id' => $assignmentId,
+        ]);
+
+        return response()->json(['message' => 'Lampiran tugas berhasil dihapus.']);
+    }
+
+    public function downloadAttachment(Request $request, AssignmentAttachment $attachment): StreamedResponse
+    {
+        $assignment = $attachment->assignment;
+        $classroom = $assignment->classroom;
+        $user = $request->user();
+
+        abort_unless($classroom->canAccess($user), 403, 'Kamu tidak memiliki akses ke lampiran tugas ini.');
+        if (! $classroom->canManage($user) && $assignment->status === 'draft') {
+            abort(404, 'Tugas belum dipublikasikan.');
+        }
+
+        return $this->storage->download($attachment->storage_disk, $attachment->file_path, $attachment->file_name);
     }
 
     public function destroy(Request $request, Assignment $assignment): JsonResponse
     {
         $user = $request->user();
         abort_unless($assignment->classroom->canManage($user), 403, 'Kamu tidak berhak menghapus tugas ini.');
+
+        foreach ($assignment->attachments()->get() as $attachment) {
+            $this->storage->delete($attachment->storage_disk, $attachment->file_path);
+        }
 
         foreach ($assignment->submissions()->with('files')->get() as $sub) {
             foreach ($sub->files as $file) {

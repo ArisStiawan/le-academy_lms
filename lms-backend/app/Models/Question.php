@@ -14,6 +14,15 @@ class Question extends Model
         'question_type',
         'score',
         'sort_order',
+        'duration_seconds',
+        'rubric',
+        'image_path',
+        'image_mime',
+    ];
+
+    protected $hidden = [
+        'rubric',
+        'image_path',
     ];
 
     protected function casts(): array
@@ -21,6 +30,7 @@ class Question extends Model
         return [
             'score' => 'integer',
             'sort_order' => 'integer',
+            'duration_seconds' => 'integer',
         ];
     }
 

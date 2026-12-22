@@ -84,6 +84,7 @@ interface Assignment {
   xp_reward: number;
   is_required: boolean;
   status: string;
+  attachments?: Attachment[];
   my_submission?: Submission | null;
 }
 
@@ -97,6 +98,9 @@ interface ExamQuestion {
   question_text: string;
   question_type: 'multiple_choice' | 'essay';
   score: number;
+  duration_seconds?: number | null;
+  rubric?: string | null;
+  has_image?: boolean;
   options?: ExamOption[];
 }
 
@@ -129,12 +133,23 @@ interface Exam {
   title: string;
   description: string | null;
   duration_minutes: number;
+  duration_mode?: 'overall' | 'per_question';
+  show_answers_after?: boolean;
   max_attempts: number;
   max_score: number;
   xp_reward: number;
   status: string;
   questions_count?: number;
   my_attempts?: ExamAttempt[];
+}
+
+interface ExamAttemptPayload {
+  attempt: ExamAttempt;
+  questions: ExamQuestion[];
+  duration_mode: 'overall' | 'per_question';
+  current_question_index: number;
+  current_question_expires_at: string | null;
+  last_question_index: number;
 }
 
 interface DiscussionComment {
@@ -518,6 +533,8 @@ function AssignmentsTab({
   const [description, setDescription] = useState('');
   const [maxScore, setMaxScore] = useState(100);
   const [xpReward, setXpReward] = useState(25);
+  const [dueAt, setDueAt] = useState('');
+  const [createFiles, setCreateFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
 
   const [submitTarget, setSubmitTarget] = useState<number | null>(null);
@@ -535,14 +552,18 @@ function AssignmentsTab({
     onError(null);
     setSaving(true);
     try {
-      await api.post(`/classrooms/${classroomId}/assignments`, {
-        title,
-        description,
-        max_score: maxScore,
-        xp_reward: xpReward,
-      });
+      const fd = new FormData();
+      fd.append('title', title);
+      fd.append('description', description);
+      fd.append('max_score', String(maxScore));
+      fd.append('xp_reward', String(xpReward));
+      if (dueAt) fd.append('due_at', dueAt);
+      createFiles.slice(0, 5).forEach((f) => fd.append('files[]', f));
+      await api.post(`/classrooms/${classroomId}/assignments`, fd);
       setTitle('');
       setDescription('');
+      setDueAt('');
+      setCreateFiles([]);
       setShowCreate(false);
       onNotice('Tugas berhasil dibuat.');
       await assignApi.reload();
@@ -550,6 +571,18 @@ function AssignmentsTab({
       onError(apiError(err));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function deleteAttachment(attId: number) {
+    if (!confirm('Hapus lampiran ini?')) return;
+    onError(null);
+    try {
+      await api.delete(`/assignment-attachments/${attId}`);
+      onNotice('Lampiran tugas dihapus.');
+      await assignApi.reload();
+    } catch (err) {
+      onError(apiError(err));
     }
   }
 
@@ -646,7 +679,7 @@ function AssignmentsTab({
 
       {canManage && showCreate && (
         <Card>
-          <CardHeader title="Buat Tugas Baru" />
+          <CardHeader title="Buat Tugas Baru" subtitle="Lampirkan file pendukung (opsional, maksimal 5 file @ 20 MB)." />
           <form onSubmit={createAssignment} className="space-y-3">
             <Input label="Judul Tugas" required value={title} onChange={(e) => setTitle(e.target.value)} />
             <label className="block">
@@ -656,12 +689,43 @@ function AssignmentsTab({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full rounded-[14px] border-2 border-border bg-background p-3 text-sm font-semibold"
+                placeholder="Kerjakan soal pada file terlampir..."
               />
             </label>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <Input label="Skor Maksimal" type="number" min={1} value={maxScore} onChange={(e) => setMaxScore(Number(e.target.value))} />
               <Input label="XP Reward" type="number" min={0} value={xpReward} onChange={(e) => setXpReward(Number(e.target.value))} />
+              <Input label="Tenggat (Opsional)" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
             </div>
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-extrabold">Lampiran Tugas (Opsional)</span>
+              <input
+                type="file"
+                multiple
+                onChange={(e) => setCreateFiles(Array.from(e.target.files ?? []).slice(0, 5))}
+                className="block w-full text-sm font-semibold file:mr-3 file:rounded-xl file:border-0 file:bg-brand-soft file:px-3 file:py-2 file:font-extrabold file:text-brand-dark"
+              />
+              <span className="mt-1 block text-xs font-semibold text-muted">
+                PDF, DOCX, XLSX, PPTX, TXT, MD, JPG, PNG, ZIP · maks 5 file, 20 MB per file
+              </span>
+            </label>
+            {createFiles.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {createFiles.map((f, i) => (
+                  <span key={i} className="inline-flex items-center gap-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-extrabold text-brand-dark">
+                    {f.name} ({(f.size / 1024 / 1024).toFixed(1)} MB)
+                    <button
+                      type="button"
+                      onClick={() => setCreateFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                      className="font-black text-coral-dark"
+                      aria-label={`Hapus ${f.name}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <Button type="submit" loading={saving}>Simpan Tugas</Button>
           </form>
         </Card>
@@ -681,12 +745,45 @@ function AssignmentsTab({
                     <h3 className="font-display text-lg font-extrabold">{a.title}</h3>
                     <Badge tone="info">Maks {a.max_score}</Badge>
                     <Badge tone="warning">+{a.xp_reward} XP</Badge>
+                    {a.due_at && <Badge tone="neutral">Tenggat: {tanggal(a.due_at)}</Badge>}
                     {a.my_submission && <Badge tone="brand">{a.my_submission.status}</Badge>}
                     {a.my_submission?.grade && (
                       <Badge tone="success">Nilai: {a.my_submission.grade.score}/{a.max_score}</Badge>
                     )}
                   </div>
-                  {a.description && <p className="mt-2 text-sm font-semibold text-muted">{a.description}</p>}
+                  {a.description && <p className="mt-2 whitespace-pre-wrap text-sm font-semibold text-muted">{a.description}</p>}
+
+                  {a.attachments && a.attachments.length > 0 && (
+                    <div className="mt-3">
+                      <p className="mb-1.5 text-xs font-extrabold uppercase tracking-wide text-muted">
+                        Lampiran dari Guru
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {a.attachments.map((att) => (
+                          <div key={att.id} className="inline-flex items-center gap-1.5 rounded-[12px] border border-border bg-background px-2 py-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => downloadPrivateFile(`/files/assignments/${att.id}/download`, att.file_name)}
+                            >
+                              📄 {att.file_name}
+                            </Button>
+                            {canManage && (
+                              <button
+                                type="button"
+                                onClick={() => deleteAttachment(att.id)}
+                                className="rounded-lg px-1.5 text-sm font-black text-coral-dark hover:bg-coral-soft"
+                                aria-label={`Hapus lampiran ${att.file_name}`}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {a.my_submission?.grade?.feedback && (
                     <p className="mt-2 rounded-xl bg-mint-soft px-3 py-2 text-xs font-bold text-mint-dark">
                       Catatan Guru: {a.my_submission.grade.feedback}
@@ -702,7 +799,7 @@ function AssignmentsTab({
                   )}
                   {canManage && (
                     <Button size="sm" variant="outline" onClick={() => loadSubmissions(a.id)}>
-                      Lihat Pengumpulan
+                      Review Pengumpulan
                     </Button>
                   )}
                 </div>
@@ -812,6 +909,64 @@ function remainingSeconds(expiresAt: string): number {
   return Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000));
 }
 
+/** Tampilkan gambar soal lewat endpoint privat ber-token (bukan URL publik). */
+function QuestionImage({ questionId }: { questionId: number }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    api
+      .get<Blob>(`/questions/${questionId}/image`, { responseType: 'blob' })
+      .then((res) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(res.data);
+        setSrc(objectUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [questionId]);
+
+  if (failed) return <p className="mt-2 text-xs font-semibold text-muted">Gambar tidak dapat dimuat.</p>;
+  if (!src) return <div className="mt-2 h-32 w-full animate-pulse rounded-xl bg-background" />;
+
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt={`Gambar soal ${questionId}`} className="mt-2 max-h-80 rounded-xl border border-border" />;
+}
+
+interface QuestionDraft {
+  key: number;
+  question_text: string;
+  question_type: 'multiple_choice' | 'essay';
+  score: number;
+  duration_seconds: number;
+  rubric: string;
+  image: File | null;
+  options: { option_text: string; is_correct: boolean }[];
+}
+
+let draftKeySeed = 1;
+function emptyQuestion(type: 'multiple_choice' | 'essay'): QuestionDraft {
+  return {
+    key: draftKeySeed++,
+    question_text: '',
+    question_type: type,
+    score: type === 'multiple_choice' ? 10 : 20,
+    duration_seconds: 60,
+    rubric: '',
+    image: null,
+    options: type === 'multiple_choice'
+      ? [{ option_text: '', is_correct: true }, { option_text: '', is_correct: false }]
+      : [],
+  };
+}
+
 function ExamsTab({
   classroomId,
   canManage,
@@ -829,72 +984,79 @@ function ExamsTab({
   // Builder state (Guru/Admin)
   const [showBuilder, setShowBuilder] = useState(false);
   const [title, setTitle] = useState('');
+  const [durationMode, setDurationMode] = useState<'overall' | 'per_question'>('overall');
   const [duration, setDuration] = useState(30);
-  const [mcqText, setMcqText] = useState('');
-  const [optA, setOptA] = useState('');
-  const [optB, setOptB] = useState('');
-  const [correctIdx, setCorrectIdx] = useState<0 | 1>(0);
-  const [essayText, setEssayText] = useState('');
+  const [showAnswersAfter, setShowAnswersAfter] = useState(false);
+  const [drafts, setDrafts] = useState<QuestionDraft[]>([emptyQuestion('multiple_choice')]);
   const [saving, setSaving] = useState(false);
 
   // Active attempt state (Siswa)
-  const [activeExam, setActiveExam] = useState<{
-    attempt: ExamAttempt;
-    questions: ExamQuestion[];
-  } | null>(null);
+  const [activeExam, setActiveExam] = useState<ExamAttemptPayload | null>(null);
   const [answers, setAnswers] = useState<Record<number, { selected_option_id?: number; answer_text?: string }>>({});
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
+  const [currentIdx, setCurrentIdx] = useState<number>(0);
+  const [advancing, setAdvancing] = useState(false);
 
   // Attempts review (Guru/Admin)
   const [reviewExamId, setReviewExamId] = useState<number | null>(null);
   const [attemptsList, setAttemptsList] = useState<ExamAttempt[]>([]);
   const [essayInputs, setEssayInputs] = useState<Record<number, { score: string; feedback: string }>>({});
 
+  // Timer: mode keseluruhan pakai expires_at attempt; mode per soal pakai current_question_expires_at
   useEffect(() => {
     if (!activeExam) return;
     const timer = setInterval(() => {
-      const s = remainingSeconds(activeExam.attempt.expires_at);
+      const s = activeExam.duration_mode === 'per_question' && activeExam.current_question_expires_at
+        ? remainingSeconds(activeExam.current_question_expires_at)
+        : remainingSeconds(activeExam.attempt.expires_at);
       setSecondsLeft(s);
-      if (s <= 0) {
-        clearInterval(timer);
-      }
     }, 1000);
     return () => clearInterval(timer);
   }, [activeExam]);
+
+  function updateDraft(key: number, patch: Partial<QuestionDraft>) {
+    setDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, ...patch } : d)));
+  }
+
+  function removeDraft(key: number) {
+    setDrafts((prev) => (prev.length <= 1 ? prev : prev.filter((d) => d.key !== key)));
+  }
+
+  const totalPoints = drafts.reduce((sum, d) => sum + (Number(d.score) || 0), 0);
+  const mcCount = drafts.filter((d) => d.question_type === 'multiple_choice').length;
+  const essayCount = drafts.filter((d) => d.question_type === 'essay').length;
 
   async function createExam(e: React.FormEvent) {
     e.preventDefault();
     onError(null);
     setSaving(true);
-    const questions: unknown[] = [
-      {
-        question_text: mcqText,
-        question_type: 'multiple_choice',
-        score: 50,
-        options: [
-          { option_text: optA, is_correct: correctIdx === 0 },
-          { option_text: optB, is_correct: correctIdx === 1 },
-        ],
-      },
-    ];
-    if (essayText.trim()) {
-      questions.push({
-        question_text: essayText.trim(),
-        question_type: 'essay',
-        score: 50,
-      });
-    }
     try {
-      await api.post(`/classrooms/${classroomId}/exams`, {
-        title,
-        duration_minutes: duration,
-        questions,
+      const fd = new FormData();
+      fd.append('title', title);
+      fd.append('duration_mode', durationMode);
+      fd.append('duration_minutes', String(duration));
+      fd.append('show_answers_after', showAnswersAfter ? '1' : '0');
+
+      drafts.forEach((d, idx) => {
+        fd.append(`questions[${idx}][question_text]`, d.question_text);
+        fd.append(`questions[${idx}][question_type]`, d.question_type);
+        fd.append(`questions[${idx}][score]`, String(d.score));
+        if (durationMode === 'per_question') {
+          fd.append(`questions[${idx}][duration_seconds]`, String(d.duration_seconds));
+        }
+        if (d.rubric.trim()) fd.append(`questions[${idx}][rubric]`, d.rubric.trim());
+        if (d.image) fd.append(`questions[${idx}][image]`, d.image);
+        if (d.question_type === 'multiple_choice') {
+          d.options.forEach((opt, oi) => {
+            fd.append(`questions[${idx}][options][${oi}][option_text]`, opt.option_text);
+            fd.append(`questions[${idx}][options][${oi}][is_correct]`, opt.is_correct ? '1' : '0');
+          });
+        }
       });
+
+      await api.post(`/classrooms/${classroomId}/exams`, fd);
       setTitle('');
-      setMcqText('');
-      setOptA('');
-      setOptB('');
-      setEssayText('');
+      setDrafts([emptyQuestion('multiple_choice')]);
       setShowBuilder(false);
       onNotice('Ujian berhasil dibuat.');
       await examsApi.reload();
@@ -905,21 +1067,29 @@ function ExamsTab({
     }
   }
 
+  function applyPayload(payload: ExamAttemptPayload) {
+    const init: Record<number, { selected_option_id?: number; answer_text?: string }> = {};
+    (payload.attempt.answers ?? []).forEach((a) => {
+      init[a.question_id] = {
+        selected_option_id: a.selected_option_id ?? undefined,
+        answer_text: a.answer_text ?? undefined,
+      };
+    });
+    setAnswers(init);
+    setCurrentIdx(payload.current_question_index ?? 0);
+    setSecondsLeft(
+      payload.duration_mode === 'per_question' && payload.current_question_expires_at
+        ? remainingSeconds(payload.current_question_expires_at)
+        : remainingSeconds(payload.attempt.expires_at)
+    );
+    setActiveExam(payload);
+  }
+
   async function startExam(examId: number) {
     onError(null);
     try {
-      const res = await api.post<{ data: { attempt: ExamAttempt; questions: ExamQuestion[] } }>(`/exams/${examId}/attempts`);
-      const payload = res.data.data;
-      const init: Record<number, { selected_option_id?: number; answer_text?: string }> = {};
-      (payload.attempt.answers ?? []).forEach((a) => {
-        init[a.question_id] = {
-          selected_option_id: a.selected_option_id ?? undefined,
-          answer_text: a.answer_text ?? undefined,
-        };
-      });
-      setAnswers(init);
-      setSecondsLeft(remainingSeconds(payload.attempt.expires_at));
-      setActiveExam(payload);
+      const res = await api.post<{ data: ExamAttemptPayload }>(`/exams/${examId}/attempts`);
+      applyPayload(res.data.data);
     } catch (err) {
       onError(apiError(err));
     }
@@ -956,6 +1126,32 @@ function ExamsTab({
       await examsApi.reload();
     } catch (err) {
       onError(apiError(err));
+    }
+  }
+
+  async function advanceQuestion() {
+    if (!activeExam) return;
+    onError(null);
+    setAdvancing(true);
+    const currentQuestion = activeExam.questions[currentIdx];
+    try {
+      const res = await api.post<{ message: string; data: ExamAttemptPayload & { finished?: boolean } }>(
+        `/exam-attempts/${activeExam.attempt.id}/advance`,
+        currentQuestion ? { answer: { question_id: currentQuestion.id, ...answers[currentQuestion.id] } } : {},
+      );
+      const data = res.data.data;
+      if (data.finished) {
+        setActiveExam(null);
+        onNotice(res.data.message);
+        await examsApi.reload();
+      } else {
+        applyPayload(data);
+        onNotice('Berpindah ke soal berikutnya. Jawaban soal sebelumnya sudah terkunci.');
+      }
+    } catch (err) {
+      onError(apiError(err));
+    } finally {
+      setAdvancing(false);
     }
   }
 
@@ -1013,69 +1209,185 @@ function ExamsTab({
     }
   }
 
+  // ───── Tampilan pengerjaan (Siswa) ─────
   if (activeExam) {
+    const perQuestion = activeExam.duration_mode === 'per_question';
+    const questions = activeExam.questions;
+    const q = questions[currentIdx];
     const mm = Math.floor(secondsLeft / 60);
     const ss = secondsLeft % 60;
+
+    if (!q) {
+      return (
+        <Card>
+          <CardHeader title="Ujian Sedang Berlangsung" subtitle="Memuat soal..." />
+          <div className="flex justify-center py-6"><Spinner /></div>
+        </Card>
+      );
+    }
+
     return (
       <Card>
         <CardHeader
-          title="Ujian Sedang Berlangsung"
-          subtitle={`Sisa waktu: ${mm}:${String(ss).padStart(2, '0')}`}
+          title={perQuestion ? `Ujian Sedang Berlangsung · Soal ${currentIdx + 1} dari ${questions.length}` : `Ujian Sedang Berlangsung · ${questions.length} soal`}
+          subtitle={`Sisa waktu: ${mm}:${String(ss).padStart(2, '0')}${perQuestion ? ' (soal ini)' : ''}`}
           action={
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={autosaveNow}>Simpan Sementara</Button>
               <Button size="sm" variant="success" onClick={submitExam}>Kumpulkan Ujian</Button>
             </div>
           }
         />
-        <div className="space-y-4">
-          {activeExam.questions.map((q, idx) => (
-            <div key={q.id} className="rounded-[16px] border border-border p-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-display text-base font-extrabold">
-                  {idx + 1}. {q.question_text}
-                </p>
-                <Badge tone="info">{q.score} poin</Badge>
-              </div>
-              {q.question_type === 'multiple_choice' ? (
-                <div className="mt-3 space-y-2">
-                  {(q.options ?? []).map((opt) => (
-                    <label
-                      key={opt.id}
-                      className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border p-2.5 text-sm font-semibold hover:bg-brand-soft/40"
-                    >
-                      <input
-                        type="radio"
-                        name={`q-${q.id}`}
-                        checked={answers[q.id]?.selected_option_id === opt.id}
-                        onChange={() =>
-                          setAnswers((prev) => ({
-                            ...prev,
-                            [q.id]: { ...prev[q.id], selected_option_id: opt.id },
-                          }))
-                        }
-                      />
-                      <span>{opt.option_text}</span>
-                    </label>
-                  ))}
-                </div>
-              ) : (
-                <textarea
-                  rows={4}
-                  value={answers[q.id]?.answer_text ?? ''}
-                  onChange={(e) =>
-                    setAnswers((prev) => ({
-                      ...prev,
-                      [q.id]: { ...prev[q.id], answer_text: e.target.value },
-                    }))
-                  }
-                  className="mt-3 w-full rounded-[14px] border-2 border-border bg-background p-3 text-sm font-semibold"
-                  placeholder="Tulis jawaban esai Anda..."
-                />
-              )}
+
+        {perQuestion && (
+          <div className="mb-4 rounded-[14px] bg-sun-soft px-4 py-3 text-sm font-bold text-[#8a6200]">
+            ⚠ Mode durasi per soal: setelah pindah soal, Anda tidak dapat kembali ke soal sebelumnya.
+            Waktu tidak dipindahkan ke soal berikutnya.
+          </div>
+        )}
+
+        {perQuestion ? (
+          <div className="space-y-4">
+            {questions.map((qq, idx) => (
+              <button
+                key={qq.id}
+                type="button"
+                title={idx < currentIdx ? 'Soal terkunci' : idx === currentIdx ? 'Soal aktif' : 'Belum dikerjakan'}
+                className={`h-9 w-9 rounded-[10px] text-xs font-extrabold ${
+                  idx === currentIdx
+                    ? 'bg-brand text-brand-fg'
+                    : idx < currentIdx
+                    ? 'cursor-not-allowed border border-border bg-background text-muted opacity-50'
+                    : 'border border-border bg-card text-muted'
+                }`}
+                disabled={idx !== currentIdx}
+              >
+                {idx + 1}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="mb-4 text-xs font-semibold text-muted">
+            Mode durasi keseluruhan: Anda bebas kembali ke soal sebelumnya sebelum waktu habis.
+          </p>
+        )}
+
+        <div className="rounded-[16px] border border-border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-display text-base font-extrabold">
+              {currentIdx + 1}. {q.question_text}
+            </p>
+            <Badge tone="info">{q.score} poin</Badge>
+          </div>
+
+          {q.has_image && <QuestionImage questionId={q.id} />}
+
+          {q.question_type === 'multiple_choice' ? (
+            <div className="mt-3 space-y-2">
+              {(q.options ?? []).map((opt) => (
+                <label
+                  key={opt.id}
+                  className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border p-2.5 text-sm font-semibold hover:bg-brand-soft/40"
+                >
+                  <input
+                    type="radio"
+                    name={`q-${q.id}`}
+                    checked={answers[q.id]?.selected_option_id === opt.id}
+                    onChange={() =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [q.id]: { ...prev[q.id], selected_option_id: opt.id },
+                      }))
+                    }
+                  />
+                  <span>{opt.option_text}</span>
+                </label>
+              ))}
             </div>
-          ))}
+          ) : (
+            <textarea
+              rows={5}
+              value={answers[q.id]?.answer_text ?? ''}
+              onChange={(e) =>
+                setAnswers((prev) => ({
+                  ...prev,
+                  [q.id]: { ...prev[q.id], answer_text: e.target.value },
+                }))
+              }
+              className="mt-3 w-full rounded-[14px] border-2 border-border bg-background p-3 text-sm font-semibold"
+              placeholder="Tulis jawaban esai Anda..."
+            />
+          )}
         </div>
+
+        {perQuestion && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-semibold text-muted">
+              Soal {currentIdx + 1} / {questions.length}
+            </p>
+            {currentIdx < questions.length - 1 ? (
+              <Button size="sm" loading={advancing} onClick={advanceQuestion}>
+                Soal Berikutnya →
+              </Button>
+            ) : (
+              <Button size="sm" variant="success" loading={advancing} onClick={advanceQuestion}>
+                Selesaikan Ujian
+              </Button>
+            )}
+          </div>
+        )}
+
+        {!perQuestion && (
+          <div className="mt-6 space-y-4 border-t border-border pt-4">
+            {questions.slice(1).map((qq, idx) => (
+              <div key={qq.id} className="rounded-[16px] border border-border p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-display text-base font-extrabold">
+                    {idx + 2}. {qq.question_text}
+                  </p>
+                  <Badge tone="info">{qq.score} poin</Badge>
+                </div>
+                {qq.has_image && <QuestionImage questionId={qq.id} />}
+                {qq.question_type === 'multiple_choice' ? (
+                  <div className="mt-3 space-y-2">
+                    {(qq.options ?? []).map((opt) => (
+                      <label
+                        key={opt.id}
+                        className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-border p-2.5 text-sm font-semibold hover:bg-brand-soft/40"
+                      >
+                        <input
+                          type="radio"
+                          name={`q-${qq.id}`}
+                          checked={answers[qq.id]?.selected_option_id === opt.id}
+                          onChange={() =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              [qq.id]: { ...prev[qq.id], selected_option_id: opt.id },
+                            }))
+                          }
+                        />
+                        <span>{opt.option_text}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <textarea
+                    rows={4}
+                    value={answers[qq.id]?.answer_text ?? ''}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [qq.id]: { ...prev[qq.id], answer_text: e.target.value },
+                      }))
+                    }
+                    className="mt-3 w-full rounded-[14px] border-2 border-border bg-background p-3 text-sm font-semibold"
+                    placeholder="Tulis jawaban esai Anda..."
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     );
   }
@@ -1092,36 +1404,206 @@ function ExamsTab({
 
       {canManage && showBuilder && (
         <Card>
-          <CardHeader title="Buat Ujian Baru" subtitle="Buat soal Pilihan Ganda + Esai." />
+          <CardHeader
+            title="Buat Ujian Baru"
+            subtitle="Tambahkan banyak soal pilihan ganda dan/atau esai. Setiap soal bisa memiliki gambar dan durasi sendiri."
+          />
           <form onSubmit={createExam} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
                 <Input label="Judul Ujian" required value={title} onChange={(e) => setTitle(e.target.value)} />
               </div>
-              <Input label="Durasi (menit)" type="number" min={1} value={duration} onChange={(e) => setDuration(Number(e.target.value))} />
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-extrabold">Mode Durasi</span>
+                <select
+                  value={durationMode}
+                  onChange={(e) => setDurationMode(e.target.value as 'overall' | 'per_question')}
+                  className="h-12 w-full rounded-[14px] border-2 border-border bg-background px-3 text-sm font-semibold"
+                >
+                  <option value="overall">Keseluruhan ujian</option>
+                  <option value="per_question">Per soal</option>
+                </select>
+              </label>
             </div>
-            <Input label="Soal Pilihan Ganda (50 poin)" required value={mcqText} onChange={(e) => setMcqText(e.target.value)} />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input label="Opsi A" required value={optA} onChange={(e) => setOptA(e.target.value)} />
-              <Input label="Opsi B" required value={optB} onChange={(e) => setOptB(e.target.value)} />
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Input
+                label={durationMode === 'overall' ? 'Durasi Ujian (menit)' : 'Durasi Batas Atas (menit)'}
+                type="number"
+                min={1}
+                value={duration}
+                onChange={(e) => setDuration(Number(e.target.value))}
+              />
+              <label className="flex items-center gap-2 self-end rounded-[14px] border-2 border-border bg-background px-3 py-3 text-sm font-extrabold">
+                <input
+                  type="checkbox"
+                  checked={showAnswersAfter}
+                  onChange={(e) => setShowAnswersAfter(e.target.checked)}
+                />
+                Tampilkan kunci &amp; pembahasan setelah ujian
+              </label>
             </div>
-            <label className="block">
-              <span className="mb-1 block text-sm font-extrabold">Kunci Jawaban Benar</span>
-              <select
-                value={correctIdx}
-                onChange={(e) => setCorrectIdx(Number(e.target.value) as 0 | 1)}
-                className="h-11 rounded-[14px] border-2 border-border bg-background px-3 text-sm font-semibold"
-              >
-                <option value={0}>Opsi A</option>
-                <option value={1}>Opsi B</option>
-              </select>
-            </label>
-            <Input
-              label="Soal Esai (Opsional, 50 poin)"
-              value={essayText}
-              onChange={(e) => setEssayText(e.target.value)}
-              placeholder="Kosongkan jika hanya pilihan ganda"
-            />
+
+            <div className="space-y-3">
+              {drafts.map((d, idx) => (
+                <div key={d.key} data-testid="question-draft-card" className="rounded-[16px] border border-border p-4">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display text-sm font-extrabold">Soal {idx + 1}</span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={d.question_type}
+                        onChange={(e) => {
+                          const type = e.target.value as 'multiple_choice' | 'essay';
+                          updateDraft(d.key, {
+                            question_type: type,
+                            options: type === 'multiple_choice' && d.options.length < 2
+                              ? [{ option_text: '', is_correct: true }, { option_text: '', is_correct: false }]
+                              : d.options,
+                          });
+                        }}
+                        className="h-9 rounded-[12px] border-2 border-border bg-background px-2 text-xs font-semibold"
+                      >
+                        <option value="multiple_choice">Pilihan Ganda</option>
+                        <option value="essay">Esai</option>
+                      </select>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="danger"
+                        disabled={drafts.length <= 1}
+                        onClick={() => removeDraft(d.key)}
+                      >
+                        Hapus
+                      </Button>
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    required
+                    value={d.question_text}
+                    onChange={(e) => updateDraft(d.key, { question_text: e.target.value })}
+                    className="w-full rounded-[14px] border-2 border-border bg-background p-3 text-sm font-semibold"
+                    placeholder="Tulis pertanyaan di sini..."
+                  />
+
+                  <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                    <Input
+                      label="Poin"
+                      type="number"
+                      min={1}
+                      value={d.score}
+                      onChange={(e) => updateDraft(d.key, { score: Number(e.target.value) })}
+                    />
+                    {durationMode === 'per_question' && (
+                      <Input
+                        label="Durasi Soal (detik)"
+                        type="number"
+                        min={10}
+                        value={d.duration_seconds}
+                        onChange={(e) => updateDraft(d.key, { duration_seconds: Number(e.target.value) })}
+                      />
+                    )}
+                    <label className="block">
+                      <span className="mb-1.5 block text-sm font-extrabold">Gambar Soal (Opsional)</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => updateDraft(d.key, { image: e.target.files?.[0] ?? null })}
+                        className="block w-full text-xs font-semibold file:mr-2 file:rounded-lg file:border-0 file:bg-brand-soft file:px-2 file:py-1.5 file:text-xs file:font-extrabold file:text-brand-dark"
+                      />
+                    </label>
+                  </div>
+
+                  {d.question_type === 'multiple_choice' && (
+                    <div className="mt-3 space-y-2">
+                      {d.options.map((opt, oi) => (
+                        <div key={oi} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name={`correct-${d.key}`}
+                            checked={opt.is_correct}
+                            onChange={() =>
+                              updateDraft(d.key, {
+                                options: d.options.map((o, j) => ({ ...o, is_correct: j === oi })),
+                              })
+                            }
+                            aria-label={`Tandai opsi ${oi + 1} benar`}
+                          />
+                          <input
+                            required
+                            value={opt.option_text}
+                            onChange={(e) =>
+                              updateDraft(d.key, {
+                                options: d.options.map((o, j) => (j === oi ? { ...o, option_text: e.target.value } : o)),
+                              })
+                            }
+                            className="h-10 flex-1 rounded-[12px] border-2 border-border bg-background px-3 text-sm font-semibold"
+                            placeholder={`Opsi ${String.fromCharCode(65 + oi)}`}
+                          />
+                          {d.options.length > 2 && (
+                            <button
+                              type="button"
+                              className="px-2 text-sm font-black text-coral-dark"
+                              onClick={() => {
+                                const removedWasCorrect = opt.is_correct;
+                                const next = d.options.filter((_, j) => j !== oi);
+                                if (removedWasCorrect && next.length > 0) next[0] = { ...next[0], is_correct: true };
+                                updateDraft(d.key, { options: next });
+                              }}
+                              aria-label={`Hapus opsi ${oi + 1}`}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {d.options.length < 6 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            updateDraft(d.key, { options: [...d.options, { option_text: '', is_correct: false }] })
+                          }
+                        >
+                          + Tambah pilihan
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {d.question_type === 'essay' && (
+                    <label className="mt-3 block">
+                      <span className="mb-1.5 block text-sm font-extrabold">
+                        Pedoman Penilaian / Rubrik (Opsional)
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={d.rubric}
+                        onChange={(e) => updateDraft(d.key, { rubric: e.target.value })}
+                        className="w-full rounded-[14px] border-2 border-border bg-background p-3 text-xs font-semibold"
+                        placeholder="Contoh: Definisi 10 poin, contoh 20 poin. Hanya terlihat Guru (dan membantu AI memberi saran nilai)."
+                      />
+                    </label>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setDrafts((p) => [...p, emptyQuestion('multiple_choice')])}>
+                + Tambah Pilihan Ganda
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setDrafts((p) => [...p, emptyQuestion('essay')])}>
+                + Tambah Esai
+              </Button>
+            </div>
+
+            <div className="rounded-[14px] bg-background px-4 py-3 text-sm font-bold">
+              Total soal: {drafts.length} · Pilihan ganda: {mcCount} · Esai: {essayCount} · Total poin: {totalPoints}
+            </div>
+
             <Button type="submit" loading={saving}>Publikasikan Ujian</Button>
           </form>
         </Card>
@@ -1141,8 +1623,11 @@ function ExamsTab({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-display text-lg font-extrabold">{ex.title}</h3>
-                      <Badge tone="info">{ex.duration_minutes} menit</Badge>
+                      <Badge tone="info">
+                        {ex.duration_mode === 'per_question' ? 'Durasi per soal' : `${ex.duration_minutes} menit`}
+                      </Badge>
                       <Badge tone="warning">+{ex.xp_reward} XP</Badge>
+                      {ex.questions_count !== undefined && <Badge tone="neutral">{ex.questions_count} soal</Badge>}
                       {latest && (
                         <Badge tone={latest.status === 'graded' ? 'success' : 'warning'}>
                           {latest.status === 'graded'
@@ -1162,7 +1647,7 @@ function ExamsTab({
                     )}
                     {canManage && (
                       <Button size="sm" variant="outline" onClick={() => loadAttempts(ex.id)}>
-                        Koreksi &amp; Nilai
+                        Review &amp; Nilai
                       </Button>
                     )}
                   </div>
@@ -1175,18 +1660,37 @@ function ExamsTab({
                     ) : (
                       attemptsList.map((att) => (
                         <div key={att.id} className="rounded-[14px] border border-border p-3 text-sm">
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-extrabold">{att.student?.name}</span>
                             <Badge tone={att.status === 'graded' ? 'success' : 'warning'}>
                               {att.status} · Total: {att.total_score}
                             </Badge>
                           </div>
+
+                          {(att.answers ?? [])
+                            .filter((ans) => ans.question?.question_type === 'multiple_choice')
+                            .map((ans) => (
+                              <div key={ans.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-background px-3 py-2 text-xs">
+                                <span className="font-bold">
+                                  {ans.question?.question_text}
+                                </span>
+                                <Badge tone={ans.score && ans.score > 0 ? 'success' : 'danger'}>
+                                  {ans.score ?? 0}/{ans.question?.score}
+                                </Badge>
+                              </div>
+                            ))}
+
                           {(att.answers ?? [])
                             .filter((ans) => ans.question?.question_type === 'essay')
                             .map((ans) => (
                               <div key={ans.id} className="mt-3 rounded-xl bg-background p-3">
                                 <p className="font-bold">Esai: {ans.question?.question_text}</p>
-                                <p className="mt-1 text-muted">Jawaban: {ans.answer_text ?? '-'}</p>
+                                {ans.question?.rubric && (
+                                  <p className="mt-1 text-xs font-semibold text-muted">
+                                    Rubrik: {ans.question.rubric}
+                                  </p>
+                                )}
+                                <p className="mt-1 whitespace-pre-wrap text-muted">Jawaban: {ans.answer_text ?? '-'}</p>
                                 <div className="mt-2 flex flex-wrap items-end gap-2">
                                   <Input
                                     label={`Skor (maks ${ans.question?.score})`}
@@ -1510,6 +2014,7 @@ function TeacherInsightsTab({
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [teacherId, setTeacherId] = useState('');
+  const [reviewStudentId, setReviewStudentId] = useState<number | null>(null);
 
   const rows = listOf<{
     enrollment_id: number;
@@ -1610,7 +2115,7 @@ function TeacherInsightsTab({
       </Card>
 
       <Card className="lg:col-span-2">
-        <CardHeader title="Progres Belajar Siswa" subtitle={`${rows.length} siswa terdaftar`} />
+        <CardHeader title="Siswa &amp; Review" subtitle={`${rows.length} siswa terdaftar`} />
         {progressApi.loading ? (
           <Spinner />
         ) : rows.length === 0 ? (
@@ -1630,13 +2135,220 @@ function TeacherInsightsTab({
                   <Badge tone={r.material_progress_pct === 100 ? 'success' : 'brand'}>
                     {r.material_progress_pct}%
                   </Badge>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setReviewStudentId(reviewStudentId === r.student.id ? null : r.student.id)}
+                  >
+                    {reviewStudentId === r.student.id ? 'Tutup' : 'Review'}
+                  </Button>
                 </div>
               </div>
             ))}
           </div>
         )}
       </Card>
+
+      {reviewStudentId !== null && (
+        <StudentReviewPanel classroomId={classroom.id} studentId={reviewStudentId} />
+      )}
     </div>
+  );
+}
+
+interface StudentDetail {
+  student: { id: number; name: string; email: string; is_active: boolean };
+  enrollment: { id: number; status: string; joined_at: string | null; completed_at: string | null };
+  summary: {
+    total_materials: number;
+    completed_materials: number;
+    material_progress_pct: number;
+    total_assignments: number;
+    submitted_assignments: number;
+    total_exams: number;
+    completed_exams: number;
+    average_score: number | null;
+    passing_score: number;
+  };
+  materials: { id: number; title: string; completed: boolean }[];
+  assignments: {
+    assignment_id: number;
+    title: string;
+    due_at: string | null;
+    max_score: number;
+    is_required: boolean;
+    submission_id: number | null;
+    status: string;
+    submitted_at: string | null;
+    score: number | null;
+    grade_status: string | null;
+    feedback: string | null;
+  }[];
+  exams: {
+    exam_id: number;
+    title: string;
+    max_score: number;
+    passing_score: number;
+    is_required: boolean;
+    attempts_count: number;
+    latest_attempt_id: number | null;
+    latest_status: string | null;
+    best_score: number | null;
+    passed: boolean;
+  }[];
+  certificate: { status: string; certificate_number: string | null } | null;
+}
+
+const ASSIGN_STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
+  not_submitted: { label: 'Belum mengumpulkan', tone: 'danger' },
+  submitted: { label: 'Terkumpul', tone: 'warning' },
+  late: { label: 'Terlambat', tone: 'warning' },
+  graded: { label: 'Sudah dinilai', tone: 'success' },
+};
+
+function StudentReviewPanel({
+  classroomId,
+  studentId,
+}: {
+  classroomId: number;
+  studentId: number;
+}) {
+  const detailApi = useApi<{ data: StudentDetail }>(`/classrooms/${classroomId}/students/${studentId}/detail`, [studentId]);
+
+  if (detailApi.loading) {
+    return (
+      <Card className="lg:col-span-2">
+        <div className="flex justify-center py-8"><Spinner /></div>
+      </Card>
+    );
+  }
+
+  const d = detailApi.data?.data;
+  if (!d) {
+    return (
+      <Card className="lg:col-span-2">
+        <p className="text-sm text-muted">{detailApi.error ?? 'Detail siswa tidak dapat dimuat.'}</p>
+      </Card>
+    );
+  }
+
+  const s = d.summary;
+
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader
+        title={`Detail Siswa: ${d.student.name}`}
+        subtitle={`${d.student.email} · Bergabung ${tanggal(d.enrollment.joined_at)}`}
+      />
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        <div className="rounded-xl bg-background p-3">
+          <p className="text-xs font-bold text-muted">Progres Materi</p>
+          <p className="font-display text-xl font-extrabold">{s.material_progress_pct}%</p>
+          <div className="mt-1 h-2 w-full rounded-full bg-border">
+            <div className="h-full rounded-full bg-brand" style={{ width: `${s.material_progress_pct}%` }} />
+          </div>
+          <p className="mt-1 text-xs font-semibold text-muted">{s.completed_materials}/{s.total_materials} materi</p>
+        </div>
+        <div className="rounded-xl bg-background p-3">
+          <p className="text-xs font-bold text-muted">Tugas Dikumpulkan</p>
+          <p className="font-display text-xl font-extrabold">{s.submitted_assignments}/{s.total_assignments}</p>
+        </div>
+        <div className="rounded-xl bg-background p-3">
+          <p className="text-xs font-bold text-muted">Ujian Dikerjakan</p>
+          <p className="font-display text-xl font-extrabold">{s.completed_exams}/{s.total_exams}</p>
+        </div>
+        <div className="rounded-xl bg-background p-3">
+          <p className="text-xs font-bold text-muted">Rata-rata Nilai</p>
+          <p className="font-display text-xl font-extrabold">
+            {s.average_score !== null ? s.average_score : '-'}
+          </p>
+          <p className="text-xs font-semibold text-muted">Passing {s.passing_score}%</p>
+        </div>
+      </div>
+
+      {/* Tugas */}
+      <div className="mt-5">
+        <p className="mb-2 text-xs font-extrabold uppercase tracking-wide text-muted">Tugas</p>
+        {d.assignments.length === 0 ? (
+          <p className="text-sm text-muted">Belum ada tugas di kelas ini.</p>
+        ) : (
+          <div className="space-y-2">
+            {d.assignments.map((a) => {
+              const st = ASSIGN_STATUS[a.status] ?? ASSIGN_STATUS.not_submitted;
+              return (
+                <div key={a.assignment_id} className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-border px-4 py-2.5 text-sm">
+                  <div>
+                    <p className="font-extrabold">{a.title}</p>
+                    <p className="text-xs text-muted">
+                      {a.submitted_at ? `Dikumpulkan ${tanggal(a.submitted_at)}` : 'Belum dikumpulkan'}
+                      {a.due_at ? ` · Tenggat ${tanggal(a.due_at)}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={st.tone}>{st.label}</Badge>
+                    {a.score !== null && <Badge tone="success">{a.score}/{a.max_score}</Badge>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Ujian */}
+      <div className="mt-5">
+        <p className="mb-2 text-xs font-extrabold uppercase tracking-wide text-muted">Ujian</p>
+        {d.exams.length === 0 ? (
+          <p className="text-sm text-muted">Belum ada ujian di kelas ini.</p>
+        ) : (
+          <div className="space-y-2">
+            {d.exams.map((e) => (
+              <div key={e.exam_id} className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-border px-4 py-2.5 text-sm">
+                <div>
+                  <p className="font-extrabold">{e.title}</p>
+                  <p className="text-xs text-muted">{e.attempts_count} percobaan</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {e.best_score !== null && (
+                    <Badge tone={e.passed ? 'success' : 'warning'}>
+                      Nilai terbaik: {e.best_score}/{e.max_score}
+                    </Badge>
+                  )}
+                  {e.latest_status && (
+                    <Badge tone={e.latest_status === 'graded' ? 'success' : 'warning'}>
+                      {e.latest_status}
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Materi */}
+      <div className="mt-5">
+        <p className="mb-2 text-xs font-extrabold uppercase tracking-wide text-muted">Materi</p>
+        {d.materials.length === 0 ? (
+          <p className="text-sm text-muted">Belum ada materi di kelas ini.</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {d.materials.map((m) => (
+              <Badge key={m.id} tone={m.completed ? 'success' : 'neutral'}>
+                {m.completed ? '✓ ' : '○ '}{m.title}
+              </Badge>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {d.certificate && (
+        <div className="mt-5">
+          <Badge tone="brand">Sertifikat: {d.certificate.status}</Badge>
+        </div>
+      )}
+    </Card>
   );
 }
 

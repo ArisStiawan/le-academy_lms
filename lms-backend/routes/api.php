@@ -69,6 +69,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/classrooms/{classroom}/students', [ClassroomController::class, 'students']);
         Route::post('/classrooms/{classroom}/invitations', [ClassroomController::class, 'invite']);
         Route::post('/invitations/{token}/accept', [ClassroomController::class, 'acceptInvitation']);
+        Route::post('/invitations/{token}/decline', [ClassroomController::class, 'declineInvitation']);
+        Route::get('/classrooms/{classroom}/students/{student}/detail', [ClassroomController::class, 'studentDetail']);
         Route::get('/classrooms/{classroom}/ai-insights', [AiController::class, 'classroomInsights']);
 
         // Materials & Private Files
@@ -88,6 +90,8 @@ Route::prefix('v1')->group(function () {
         Route::delete('/assignments/{assignment}', [AssignmentController::class, 'destroy']);
         Route::post('/assignments/{assignment}/submissions', [AssignmentController::class, 'submit']);
         Route::get('/assignments/{assignment}/submissions', [AssignmentController::class, 'submissions']);
+        Route::delete('/assignment-attachments/{attachment}', [AssignmentController::class, 'destroyAttachment']);
+        Route::get('/files/assignments/{attachment}/download', [AssignmentController::class, 'downloadAttachment']);
         Route::post('/submissions/{submission}/ai-grade-draft', [AiController::class, 'draftGradeSubmission']);
         Route::patch('/submissions/{submission}/grade', [AssignmentController::class, 'grade']);
         Route::get('/files/submissions/{file}/download', [AssignmentController::class, 'downloadSubmissionFile']);
@@ -101,8 +105,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/exams/{exam}/attempts', [ExamController::class, 'startAttempt']);
         Route::get('/exams/{exam}/attempts', [ExamController::class, 'attempts']);
         Route::put('/exam-attempts/{attempt}/answers', [ExamController::class, 'autosaveAnswers']);
+        Route::post('/exam-attempts/{attempt}/advance', [ExamController::class, 'advanceQuestion']);
         Route::post('/exam-attempts/{attempt}/submit', [ExamController::class, 'submitAttempt']);
         Route::get('/exam-attempts/{attempt}/result', [ExamController::class, 'result']);
+        Route::get('/questions/{question}/image', [ExamController::class, 'questionImage']);
         Route::post('/exam-answers/{answer}/ai-grade-draft', [AiController::class, 'draftGradeExamAnswer']);
         Route::patch('/exam-answers/{answer}/grade', [ExamController::class, 'gradeAnswer']);
 

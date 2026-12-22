@@ -321,6 +321,9 @@ class AiController extends Controller
         $assignment = $submission->assignment;
         abort_unless($assignment->classroom->canManage($user), 403, 'Kamu tidak berhak membuat draf penilaian tugas ini.');
 
+        $fileNote = $submission->files()->exists()
+            ? "\n(Catatan: siswa juga melampirkan file; AI belum dapat membaca isi lampiran, nilai berdasarkan teks jawaban saja.)"
+            : '';
         $prompt = [
             [
                 'role' => 'system',
@@ -328,7 +331,7 @@ class AiController extends Controller
             ],
             [
                 'role' => 'user',
-                'content' => "Judul Tugas: {$assignment->title}\nDeskripsi: {$assignment->description}\nSkor Maks: {$assignment->max_score}\nJawaban Siswa:\n{$submission->submission_text}",
+                'content' => "Judul Tugas: {$assignment->title}\nDeskripsi: {$assignment->description}\nSkor Maks: {$assignment->max_score}\nJawaban Siswa:\n{$submission->submission_text}{$fileNote}",
             ],
         ];
 
@@ -365,6 +368,7 @@ class AiController extends Controller
         abort_unless($classroom->canManage($user), 403, 'Kamu tidak berhak membuat draf penilaian jawaban ini.');
         abort_unless($question->question_type === 'essay', 422, 'Hanya soal esai yang didukung untuk draf penilaian AI.');
 
+        $rubric = $question->rubric ? "\nPedoman Penilaian (rubrik): {$question->rubric}" : '';
         $prompt = [
             [
                 'role' => 'system',
@@ -372,7 +376,7 @@ class AiController extends Controller
             ],
             [
                 'role' => 'user',
-                'content' => "Pertanyaan: {$question->question_text}\nSkor Maks: {$question->score}\nJawaban Siswa:\n{$answer->answer_text}",
+                'content' => "Pertanyaan: {$question->question_text}\nSkor Maks: {$question->score}{$rubric}\nJawaban Siswa:\n{$answer->answer_text}",
             ],
         ];
 

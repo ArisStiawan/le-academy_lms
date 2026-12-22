@@ -16,6 +16,9 @@ class ExamAttempt extends Model
         'submitted_at',
         'total_score',
         'status',
+        'current_question_index',
+        'current_question_expires_at',
+        'last_question_index',
     ];
 
     protected function casts(): array
@@ -25,6 +28,9 @@ class ExamAttempt extends Model
             'expires_at' => 'datetime',
             'submitted_at' => 'datetime',
             'total_score' => 'float',
+            'current_question_index' => 'integer',
+            'current_question_expires_at' => 'datetime',
+            'last_question_index' => 'integer',
         ];
     }
 

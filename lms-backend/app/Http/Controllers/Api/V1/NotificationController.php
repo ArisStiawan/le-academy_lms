@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\Invitation;
 use App\Models\Notification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +15,31 @@ class NotificationController extends Controller
         $notifications = Notification::where('user_id', $request->user()->id)
             ->latest('id')
             ->paginate(20);
+
+        // Sisipkan status undangan terkini agar tombol Terima/Tolak akurat.
+        $tokens = $notifications->getCollection()
+            ->filter(fn (Notification $n) => $n->type === 'invitation' && ! empty($n->data['token']))
+            ->pluck('data.token')
+            ->all();
+
+        $invitations = Invitation::with('classroom:id,name,class_code')
+            ->whereIn('token', $tokens)
+            ->get()
+            ->keyBy('token');
+
+        $notifications->getCollection()->each(function (Notification $n) use ($invitations) {
+            $token = $n->data['token'] ?? null;
+            $inv = $token ? $invitations->get($token) : null;
+
+            $n->setAttribute('invitation', $inv ? [
+                'id' => $inv->id,
+                'token' => $inv->token,
+                'status' => $inv->status,
+                'expires_at' => $inv->expires_at?->toISOString(),
+                'is_expired' => $inv->status === 'pending' && $inv->expires_at && $inv->expires_at->isPast(),
+                'classroom' => $inv->classroom,
+            ] : null);
+        });
 
         $unreadCount = Notification::where('user_id', $request->user()->id)
             ->where('is_read', false)

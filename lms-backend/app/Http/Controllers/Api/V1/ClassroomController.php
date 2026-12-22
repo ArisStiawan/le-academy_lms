@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\Certificate;
 use App\Models\ClassEnrollment;
 use App\Models\Classroom;
+use App\Models\ExamAttempt;
 use App\Models\Invitation;
+use App\Models\LearningProgress;
 use App\Models\Notification;
+use App\Models\Submission;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
@@ -233,6 +237,166 @@ class ClassroomController extends Controller
         ]);
     }
 
+    /**
+     * Detail pembelajaran satu siswa dalam kelas untuk kebutuhan review Guru.
+     */
+    public function studentDetail(Request $request, Classroom $classroom, int $student): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($classroom->canManage($user), 403, 'Hanya Admin atau Guru kelas yang dapat melihat detail siswa.');
+
+        $enrollment = ClassEnrollment::with('student:id,name,email,is_active')
+            ->where('classroom_id', $classroom->id)
+            ->where('student_id', $student)
+            ->first();
+
+        if (! $enrollment || ! $enrollment->student) {
+            abort(404, 'Siswa tidak terdaftar di kelas ini.');
+        }
+
+        $studentUser = $enrollment->student;
+
+        // 1. Materi
+        $materials = $classroom->materials()
+            ->where('is_published', true)
+            ->orderBy('sort_order')
+            ->get(['id', 'title']);
+
+        $progressMap = LearningProgress::where('enrollment_id', $enrollment->id)
+            ->where('status', 'completed')
+            ->pluck('material_id')
+            ->flip();
+
+        $materialItems = $materials->map(fn ($m) => [
+            'id' => $m->id,
+            'title' => $m->title,
+            'completed' => $progressMap->has($m->id),
+        ]);
+
+        $totalMaterials = $materials->count();
+        $completedMaterials = $materialItems->where('completed', true)->count();
+
+        // 2. Tugas (hanya yang bukan draft)
+        $assignments = $classroom->assignments()
+            ->where('status', '!=', 'draft')
+            ->orderBy('id')
+            ->get(['id', 'title', 'due_at', 'max_score', 'is_required', 'status']);
+
+        $submissions = Submission::with('grade')
+            ->whereIn('assignment_id', $assignments->pluck('id'))
+            ->where('student_id', $studentUser->id)
+            ->get()
+            ->keyBy('assignment_id');
+
+        $assignmentItems = $assignments->map(function ($a) use ($submissions) {
+            $sub = $submissions->get($a->id);
+            $grade = $sub?->grade;
+
+            return [
+                'assignment_id' => $a->id,
+                'title' => $a->title,
+                'due_at' => $a->due_at?->toISOString(),
+                'max_score' => $a->max_score,
+                'is_required' => $a->is_required,
+                'submission_id' => $sub?->id,
+                'status' => $sub ? $sub->status : 'not_submitted',
+                'submitted_at' => $sub?->submitted_at?->toISOString(),
+                'score' => $grade && $grade->status === 'published' ? (float) $grade->score : null,
+                'grade_status' => $grade?->status,
+                'feedback' => $grade && $grade->status === 'published' ? $grade->feedback : null,
+            ];
+        });
+
+        $gradedAssignments = $assignmentItems->whereNotNull('score');
+
+        // 3. Ujian (hanya yang bukan draft)
+        $exams = $classroom->exams()
+            ->where('status', '!=', 'draft')
+            ->orderBy('id')
+            ->get(['id', 'title', 'duration_minutes', 'max_score', 'passing_score', 'is_required', 'status']);
+
+        $attempts = ExamAttempt::whereIn('exam_id', $exams->pluck('id'))
+            ->where('student_id', $studentUser->id)
+            ->latest('id')
+            ->get()
+            ->groupBy('exam_id');
+
+        $examItems = $exams->map(function ($ex) use ($attempts, $classroom) {
+            $list = $attempts->get($ex->id, collect());
+            $best = $list->firstWhere('status', 'graded');
+            $latest = $list->first();
+            $passing = $ex->passing_score ?? $classroom->passing_score;
+
+            return [
+                'exam_id' => $ex->id,
+                'title' => $ex->title,
+                'max_score' => $ex->max_score,
+                'passing_score' => $passing,
+                'is_required' => $ex->is_required,
+                'attempts_count' => $list->count(),
+                'latest_attempt_id' => $latest?->id,
+                'latest_status' => $latest?->status,
+                'best_score' => $best ? (float) $best->total_score : null,
+                'passed' => $best ? (($best->total_score / max(1, $ex->max_score)) * 100) >= $passing : false,
+            ];
+        });
+
+        // 4. Ringkasan nilai (rata-rata persen tugas & ujian yang sudah bernilai)
+        $scorePercents = collect();
+        foreach ($assignmentItems as $item) {
+            if ($item['score'] !== null) {
+                $scorePercents->push(($item['score'] / max(1, $item['max_score'])) * 100);
+            }
+        }
+        foreach ($examItems as $item) {
+            if ($item['best_score'] !== null) {
+                $scorePercents->push(($item['best_score'] / max(1, $item['max_score'])) * 100);
+            }
+        }
+
+        $certificate = Certificate::where('enrollment_id', $enrollment->id)->first();
+
+        return response()->json([
+            'message' => 'Detail siswa berhasil diambil.',
+            'data' => [
+                'student' => [
+                    'id' => $studentUser->id,
+                    'name' => $studentUser->name,
+                    'email' => $studentUser->email,
+                    'is_active' => $studentUser->is_active,
+                ],
+                'enrollment' => [
+                    'id' => $enrollment->id,
+                    'status' => $enrollment->status,
+                    'joined_at' => $enrollment->joined_at?->toISOString(),
+                    'completed_at' => $enrollment->completed_at?->toISOString(),
+                ],
+                'summary' => [
+                    'total_materials' => $totalMaterials,
+                    'completed_materials' => $completedMaterials,
+                    'material_progress_pct' => $totalMaterials > 0
+                        ? (int) round(($completedMaterials / $totalMaterials) * 100)
+                        : 0,
+                    'total_assignments' => $assignmentItems->count(),
+                    'submitted_assignments' => $assignmentItems->whereNotNull('submission_id')->count(),
+                    'total_exams' => $examItems->count(),
+                    'completed_exams' => $examItems->where('attempts_count', '>', 0)->count(),
+                    'average_score' => $scorePercents->isNotEmpty()
+                        ? round($scorePercents->avg(), 1)
+                        : null,
+                    'passing_score' => $classroom->passing_score,
+                ],
+                'materials' => $materialItems->values(),
+                'assignments' => $assignmentItems->values(),
+                'exams' => $examItems->values(),
+                'certificate' => $certificate ? [
+                    'status' => $certificate->status,
+                    'certificate_number' => $certificate->certificate_number,
+                ] : null,
+            ],
+        ]);
+    }
+
     public function join(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -336,11 +500,66 @@ class ClassroomController extends Controller
 
         $invitation->update(['status' => 'accepted']);
 
+        // Perbarui notifikasi undangan milik siswa ini agar tidak lagi bisa diterima ulang.
+        $this->resolveInvitationNotifications($user->id, $invitation->token, [
+            'title' => 'Undangan Kelas Diterima',
+            'message' => "Anda telah bergabung ke kelas {$invitation->classroom->name}.",
+        ]);
+
         AuditLogger::log($user, 'classroom.invitation_accepted', 'classroom', $invitation->classroom_id);
 
         return response()->json([
             'message' => 'Undangan diterima dan berhasil bergabung ke kelas.',
             'data' => $enrollment->load('classroom:id,name,class_code,class_type'),
         ]);
+    }
+
+    public function declineInvitation(Request $request, string $token): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->hasRole('siswa'), 403, 'Hanya Siswa yang dapat menolak undangan kelas.');
+
+        $invitation = Invitation::with('classroom')->where('token', $token)->firstOrFail();
+
+        if (strtolower($user->email) !== strtolower($invitation->email)) {
+            return response()->json(['message' => 'Email akun tidak sesuai dengan undangan.'], 403);
+        }
+
+        if ($invitation->status !== 'pending' || $invitation->expires_at->isPast()) {
+            return response()->json(['message' => 'Undangan sudah tidak berlaku.'], 422);
+        }
+
+        $invitation->update(['status' => 'declined']);
+
+        $this->resolveInvitationNotifications($user->id, $invitation->token, [
+            'title' => 'Undangan Kelas Ditolak',
+            'message' => "Anda menolak undangan bergabung ke kelas {$invitation->classroom->name}.",
+        ]);
+
+        AuditLogger::log($user, 'classroom.invitation_declined', 'classroom', $invitation->classroom_id);
+
+        return response()->json([
+            'message' => 'Undangan ditolak.',
+            'data' => $invitation,
+        ]);
+    }
+
+    /**
+     * Tandai notifikasi undangan milik siswa sebagai sudah ditangani.
+     */
+    private function resolveInvitationNotifications(int $userId, string $token, array $content): void
+    {
+        $notifs = Notification::where('user_id', $userId)
+            ->where('type', 'invitation')
+            ->where('data->token', $token)
+            ->get();
+
+        foreach ($notifs as $notif) {
+            $notif->update([
+                'title' => $content['title'],
+                'message' => $content['message'],
+                'is_read' => true,
+            ]);
+        }
     }
 }
