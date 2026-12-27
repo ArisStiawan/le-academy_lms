@@ -7,14 +7,27 @@ use App\Models\AiSetting;
 use App\Models\Classroom;
 use App\Models\KnowledgeChunk;
 use App\Models\User;
+use App\Services\Ai\OpenAiCompatibleClient;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AiAssistantTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_chat_requests_a_single_json_response_from_provider(): void
+    {
+        config(['services.ai.api_key' => 'test']);
+        Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => '37']]]])]);
+
+        $result = (new OpenAiCompatibleClient)->chat([['role' => 'user', 'content' => 'Berapa?']]);
+
+        Http::assertSent(fn ($request) => $request['stream'] === false);
+        $this->assertSame('37', $result['content']);
+    }
 
     protected function setUp(): void
     {
