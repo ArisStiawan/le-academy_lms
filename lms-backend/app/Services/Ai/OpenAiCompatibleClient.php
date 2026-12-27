@@ -34,6 +34,7 @@ class OpenAiCompatibleClient implements LlmClientInterface
             ->post("{$cfg['base_url']}/chat/completions", [
                 'model' => $usedModel,
                 'messages' => $messages,
+                'stream' => false,
                 'temperature' => 0.3,
             ]);
 
